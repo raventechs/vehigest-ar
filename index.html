@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.9.5
+  RODIX — v1.9.6
+  v1.9.6 (23/11/2026): MÓDULO AMBULANCIAS: cada insumo puede tener fecha de vencimiento (opcional, pensada para medicamentos). Se ve en la tarjeta (⚠️ a 30 días o menos, ⛔ vencido) y suma alertas 💊 de «vence en N días» / «vencido» que también ve el chofer. Los insumos existentes no cambian. Sin cambios en reglas.
   v1.9.5 (18/11/2026): MÓDULO AMBULANCIAS: el checklist de insumos ahora se actualiza al instante (antes tardaba hasta 1 minuto): al tildar un faltante la revisión del día queda como incompleta con la lista de faltantes y las alertas avisan enseguida; lo mismo al crear la lista, agregar, editar o borrar ítems. No cambia reglas ni datos.
   v1.9.4: botón «❓ Instructivo» en Ajustes y backup (abre /ayuda/). Solo agrega un enlace, no toca datos.
   v1.9.3: en el celular, el menú del círculo de iniciales suma «⚙️ Ajustes y backup» (modo práctica y backup); y el aviso para instalar la app ahora se ve. Solo agrega botones, no toca datos.
@@ -932,6 +933,7 @@ function showToast(msg,type="ok"){
   setTimeout(()=>el.remove(),3000);
 }
 function initials(email){if(!email)return"?";return email.substring(0,2).toUpperCase();}
+function diasVence(v){if(!v)return null;const h=new Date();h.setHours(0,0,0,0);return Math.round((new Date(v+'T00:00:00')-h)/86400000);} /* días enteros: vence hoy = 0 (sigue vigente todo ese día) */
 function calcDaysLeft(expiry){if(!expiry)return null;return Math.round((new Date(expiry)-new Date())/86400000);}
 function daysColor(d){if(d===null||d===undefined)return"var(--muted)";if(d<0)return"var(--danger)";if(d<=7)return"var(--warn)";return"var(--green)";}
 function daysLabel(d){if(d===null||d===undefined)return"Sin datos";if(d<0)return`Vencido hace ${Math.abs(d)}d`;if(d===0)return"Vence hoy";return`${d} días`;}
@@ -970,6 +972,11 @@ function buildAlerts(vehicles){
       if(faltantes.length){
         alerts.push({id:`${v.id}-insumos-falta`,vehicleId:v.id,vehicle:sanitizeHTML(`${v.brand} ${v.model}`),plate:sanitizeHTML(v.plate),type:"Insumos",categoria:"insumos",level:"critical",icon:"🩹",daysLeft:0,msg:`Faltan ${faltantes.length} insumo${faltantes.length>1?"s":""}: ${faltantes.map(f=>sanitizeHTML(f.nombre)).join(", ")}`});
       }
+      v.insumos.forEach(i=>{
+        if(!i.vence)return;
+        const d=diasVence(i.vence); if(d===null||d>30)return;
+        alerts.push({id:`${v.id}-insumo-venc-${i.id}`,vehicleId:v.id,vehicle:sanitizeHTML(`${v.brand} ${v.model}`),plate:sanitizeHTML(v.plate),type:"Insumos",categoria:"insumos",level:d<0?"critical":"warning",icon:"💊",daysLeft:d,msg:d<0?`${sanitizeHTML(i.nombre)} vencido hace ${Math.abs(d)} día${Math.abs(d)>1?"s":""}`:(d===0?`${sanitizeHTML(i.nombre)} vence HOY`:`${sanitizeHTML(i.nombre)} vence en ${d} día${d!==1?"s":""}`)});
+      });
       if(!v.revisionHoy){
         alerts.push({id:`${v.id}-insumos-sinrevisar`,vehicleId:v.id,vehicle:sanitizeHTML(`${v.brand} ${v.model}`),plate:sanitizeHTML(v.plate),type:"Insumos",categoria:"insumos",level:"warning",icon:"🩹",daysLeft:1,msg:"Sin confirmar la revisión de hoy"});
       }
@@ -1665,6 +1672,7 @@ function renderInsumosTab(v,el){
           ${i.ultimoCambioPor?`<span title="Última modificación: ${sanitizeHTML(i.ultimoCambioPor)}" style="width:20px;height:20px;border-radius:50%;background:var(--gold);color:#1B2A4A;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${sanitizeHTML(i.ultimoCambioPor[0].toUpperCase())}</span>`:''}
         </label>
         <div style="font-size:12px;color:var(--muted);margin-top:6px">Cantidad: <strong style="color:var(--text)">${i.cantidad}</strong></div>
+        ${i.vence?(()=>{const d=diasVence(i.vence);const col=d<0?"var(--danger)":d<=30?"#d97706":"var(--muted)";const f=sanitizeHTML(i.vence).split("-").reverse().join("/");return`<div style="font-size:12px;margin-top:4px;color:${col};font-weight:${d<=30?700:500}">${d<0?"⛔ Vencido el ":d<=30?"⚠️ Vence el ":"Vence el "}${f}</div>`;})():""}
         ${puedeEditar?`<div style="display:flex;gap:6px;margin-top:8px">
           <button class="btn-sm" data-edit-insumo="${i.id}" style="padding:4px 10px;font-size:11px">✏️</button>
           <button class="btn-sm danger" data-del-insumo="${i.id}" style="padding:4px 10px;font-size:11px;color:var(--danger);border-color:#fca5a5">🗑</button>
@@ -1712,22 +1720,23 @@ function renderInsumosTab(v,el){
 
 function openInsumoModal(v,existing=null){
   const isEdit=!!existing;
-  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">🩹 ${isEdit?"Editar":"Agregar"} insumo</span><div class="modal-close" id="modal-close-btn">✕</div></div><div class="field"><label>Nombre *</label><input id="f-nombre" placeholder="Jeringas" value="${existing?sanitizeHTML(existing.nombre):""}"/></div><div class="field"><label>Cantidad requerida *</label><input id="f-cantidad" type="number" min="1" value="${existing?.cantidad||1}"/></div><div class="modal-footer"><button class="btn-cancel" id="modal-cancel-btn">Cancelar</button><button class="btn-save" id="modal-save-btn">${isEdit?"Guardar cambios":"Agregar"}</button></div></div></div>`);
+  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">🩹 ${isEdit?"Editar":"Agregar"} insumo</span><div class="modal-close" id="modal-close-btn">✕</div></div><div class="field"><label>Nombre *</label><input id="f-nombre" placeholder="Jeringas" value="${existing?sanitizeHTML(existing.nombre):""}"/></div><div class="field"><label>Cantidad requerida *</label><input id="f-cantidad" type="number" min="1" value="${existing?.cantidad||1}"/></div><div class="field"><label>Vence (opcional, para medicamentos)</label><input id="f-vence" type="date" value="${existing?.vence?sanitizeHTML(existing.vence):""}"/></div><div class="modal-footer"><button class="btn-cancel" id="modal-cancel-btn">Cancelar</button><button class="btn-save" id="modal-save-btn">${isEdit?"Guardar cambios":"Agregar"}</button></div></div></div>`);
   wrap.querySelector("#modal-close-btn").addEventListener("click",closeModal);
   wrap.querySelector("#modal-cancel-btn").addEventListener("click",closeModal);
   wrap.querySelector(".modal-overlay").addEventListener("click",e=>{if(e.target===e.currentTarget)closeModal();});
   wrap.querySelector("#modal-save-btn").addEventListener("click",async()=>{
     const nombre=wrap.querySelector("#f-nombre").value.trim();
     const cantidad=parseInt(wrap.querySelector("#f-cantidad").value)||1;
+    const vence=wrap.querySelector("#f-vence").value||null;
     if(!nombre){showToast("El nombre es obligatorio","error");return;}
     const btn=wrap.querySelector("#modal-save-btn");btn.disabled=true;btn.textContent="Guardando...";
     try{
-      if(isEdit)await updateDoc(doc(db,"vehicles",v.id,"insumos",existing.id),{nombre,cantidad});
+      if(isEdit)await updateDoc(doc(db,"vehicles",v.id,"insumos",existing.id),{nombre,cantidad,vence});
       else {
           if (!estaOnline) {
-            idbAdd('vehicles_pendientes', {nombre, cantidad, presente:true, _tipo:'insumo', _vehicleId:v.id, fechaLocal:new Date().toISOString()}).then(()=>{actualizarBadge();showToast('Insumo guardado offline');});
+            idbAdd('vehicles_pendientes', {nombre, cantidad, vence, presente:true, _tipo:'insumo', _vehicleId:v.id, fechaLocal:new Date().toISOString()}).then(()=>{actualizarBadge();showToast('Insumo guardado offline');});
           } else {
-            await addDoc(collection(db,"vehicles",v.id,"insumos"),{nombre,cantidad,presente:true});
+            await addDoc(collection(db,"vehicles",v.id,"insumos"),{nombre,cantidad,vence,presente:true});
           }
         }
       closeModal();showToast(isEdit?"Insumo actualizado":"Insumo agregado");refrescarSilencioso();
