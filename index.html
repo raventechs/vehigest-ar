@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.9.6
+  RODIX — v1.9.7
+  v1.9.7 (29/11/2026): MUESTRARIO EN VIVO: muestrario.html muestra arriba al dueño de la flota y abajo al chofer; lo que marca el chofer en el checklist le llega al dueño al instante. Solo con ?muestra=1; sin eso no cambia nada. Sin cambios en reglas.
   v1.9.6 (23/11/2026): MÓDULO AMBULANCIAS: cada insumo puede tener fecha de vencimiento (opcional, pensada para medicamentos). Se ve en la tarjeta (⚠️ a 30 días o menos, ⛔ vencido) y suma alertas 💊 de «vence en N días» / «vencido» que también ve el chofer. Los insumos existentes no cambian. Sin cambios en reglas.
   v1.9.5 (18/11/2026): MÓDULO AMBULANCIAS: el checklist de insumos ahora se actualiza al instante (antes tardaba hasta 1 minuto): al tildar un faltante la revisión del día queda como incompleta con la lista de faltantes y las alertas avisan enseguida; lo mismo al crear la lista, agregar, editar o borrar ítems. No cambia reglas ni datos.
   v1.9.4: botón «❓ Instructivo» en Ajustes y backup (abre /ayuda/). Solo agrega un enlace, no toca datos.
@@ -709,6 +710,7 @@ var __rtPWA = (function() {
     <div class="admin-header-title">⚡ Panel Admin</div>
     <div style="display:flex;align-items:center;gap:8px">
       <span class="admin-badge">SUPER USUARIO</span>
+      <a class="btn-admin-exit" href="muestrario.html" style="text-decoration:none">🖥️ Muestrario</a>
       <button class="btn-admin-exit" id="btn-admin-exit">Salir</button>
     </div>
   </div>
@@ -800,7 +802,24 @@ const firebaseConfig={
 // Rodix v1.9 — 2026-07-02 — P1 cuenta admin verificada + P2 CSV + P3 SW + P5 logError (ROBUSTEZ)
  const ADMIN_PIN = "";
 
-const firebaseApp=initializeApp(firebaseConfig);
+/* ══ MUESTRARIO (pantalla doble) ══
+   muestrario.html abre la app dos veces: arriba el dueño de la flota y abajo el chofer (?muestra=1&vista=chofer).
+   La pantalla del chofer usa una app de Firebase con otro nombre: su sesión se guarda aparte y se entra con el
+   mail del chofer sin cerrar la del dueño. Sin ?muestra=1 todo funciona igual que siempre. */
+const _MQS=new URLSearchParams(location.search);
+const MUESTRA=_MQS.get('muestra')==='1';
+const MUESTRA_CHOFER=MUESTRA&&_MQS.get('vista')==='chofer';
+function muestraAviso(tipo,txt,extra){
+  if(!MUESTRA||parent===window)return;
+  try{parent.postMessage(Object.assign({rtMuestra:true,tipo,txt:txt||'',vista:MUESTRA_CHOFER?'caja':'dueno'},extra||{}),location.origin);}catch(_){}
+}
+if(MUESTRA&&!MUESTRA_CHOFER){ /* el dueño recarga cuando el chofer marca insumos en la otra pantalla */
+  window.addEventListener('message',ev=>{
+    if(ev.origin!==location.origin||!ev.data||ev.data.rtShell!==true)return;
+    if(ev.data.tipo==='refrescar')refrescarSilencioso().catch(()=>{});
+  });
+}
+const firebaseApp=MUESTRA_CHOFER?initializeApp(firebaseConfig,'muestraChofer'):initializeApp(firebaseConfig);
 const auth=getAuth(firebaseApp);
 const db=getFirestore(firebaseApp);
 
@@ -1686,6 +1705,7 @@ function renderInsumosTab(v,el){
       const it=v.insumos.find(x=>x.id===chk.dataset.insumoId); if(it)it.presente=chk.checked; /* el estado local queda al día: la revisión y las alertas usan esto */
       try{await updateDoc(doc(db,"vehicles",v.id,"insumos",chk.dataset.insumoId),{presente:chk.checked,ultimoCambioPor:currentUser.email,ultimoCambioFecha:serverTimestamp()});}
       catch(e){if(it)it.presente=!chk.checked;chk.checked=!chk.checked;showToast("No se pudo guardar el cambio","error");return;}
+      muestraAviso('marca',(chk.checked?'✅ ':'⚠️ Falta ')+(it?it.nombre:'insumo')+' · '+(v.plate||'vehículo'));
       refrescarSilencioso();
     });
   });
@@ -1713,7 +1733,7 @@ function renderInsumosTab(v,el){
         faltantes:v.insumos.filter(i=>i.presente===false).map(i=>i.nombre),
         timestamp:serverTimestamp()
       });
-      showToast("Revisión confirmada");refrescarSilencioso();
+      showToast("Revisión confirmada");muestraAviso('marca','Revisión de hoy confirmada');refrescarSilencioso();
     }catch(e){showToast("Error al confirmar","error");btn.disabled=false;btn.textContent="✅ Confirmar revisión de hoy";}
   });
 }
