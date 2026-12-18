@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
+  RODIX — v1.10.1 (18/12/2026): botones del auto en cuadrícula que entra en pantalla del celular; pestañas con scroll propio. Solo diseño.
   RODIX — v1.10.0
   v1.10.0 (18/12/2026): CHOFER ASIGNADO A UN AUTO. El dueño invita a un chofer a un auto puntual (link de WhatsApp + código de 6 dígitos de respaldo). El chofer ve solo ese auto y carga kilometraje, reparaciones, combustible, novedades y reparaciones pendientes; el dueño ve todo en la pestaña «Chofer» y en Alertas. Solo agrega: los choferes y datos que ya existen no cambian. Reglas nuevas en el comentario del final.
   v1.9.7 (29/11/2026): MUESTRARIO EN VIVO: muestrario.html muestra arriba al dueño de la flota y abajo al chofer; lo que marca el chofer en el checklist le llega al dueño al instante. Solo con ?muestra=1; sin eso no cambia nada. Sin cambios en reglas.
@@ -333,7 +334,13 @@ input,select,button,textarea{font-family:var(--font)}
   .kpi-grid{grid-template-columns:repeat(2,1fr)}
   .vehicle-grid{grid-template-columns:1fr}
   .detail-header{flex-direction:column}
-  .detail-actions{flex-direction:row;align-items:center}
+  .detail-header{min-width:0;max-width:100%;overflow:hidden}
+  .detail-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;align-items:stretch}
+  .detail-actions .status-pill{grid-column:1/-1}
+  .detail-actions .btn-sm{min-width:0;min-height:52px;padding:10px 6px;justify-content:center;text-align:center;white-space:normal;line-height:1.2}
+  .tabs{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .tab{white-space:nowrap;flex:0 0 auto;padding:10px 14px}
+  .page{overflow-x:hidden}
   .field-row{grid-template-columns:1fr}
   .dash-two-col{grid-template-columns:1fr!important}
   .alerts-two-col{grid-template-columns:1fr!important}
