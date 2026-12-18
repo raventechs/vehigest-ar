@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.9.7
+  RODIX — v1.10.0
+  v1.10.0 (18/12/2026): CHOFER ASIGNADO A UN AUTO. El dueño invita a un chofer a un auto puntual (link de WhatsApp + código de 6 dígitos de respaldo). El chofer ve solo ese auto y carga kilometraje, reparaciones, combustible, novedades y reparaciones pendientes; el dueño ve todo en la pestaña «Chofer» y en Alertas. Solo agrega: los choferes y datos que ya existen no cambian. Reglas nuevas en el comentario del final.
   v1.9.7 (29/11/2026): MUESTRARIO EN VIVO: muestrario.html muestra arriba al dueño de la flota y abajo al chofer; lo que marca el chofer en el checklist le llega al dueño al instante. Solo con ?muestra=1; sin eso no cambia nada. Sin cambios en reglas.
   v1.9.6 (23/11/2026): MÓDULO AMBULANCIAS: cada insumo puede tener fecha de vencimiento (opcional, pensada para medicamentos). Se ve en la tarjeta (⚠️ a 30 días o menos, ⛔ vencido) y suma alertas 💊 de «vence en N días» / «vencido» que también ve el chofer. Los insumos existentes no cambian. Sin cambios en reglas.
   v1.9.5 (18/11/2026): MÓDULO AMBULANCIAS: el checklist de insumos ahora se actualiza al instante (antes tardaba hasta 1 minuto): al tildar un faltante la revisión del día queda como incompleta con la lista de faltantes y las alertas avisan enseguida; lo mismo al crear la lista, agregar, editar o borrar ítems. No cambia reglas ni datos.
@@ -618,6 +619,7 @@ var __rtPWA = (function() {
     <div class="field"><label>Contraseña</label><input id="login-pass" type="password" placeholder="••••••••"/></div>
     <button class="btn-primary" id="btn-login">Ingresar →</button>
     <div class="login-toggle"><span id="toggle-auth">Registrarse</span></div>
+    <div style="margin-top:14px;font-size:12px;color:var(--muted);text-align:center;line-height:1.5">¿Te invitaron como chofer? Entrá con el correo que le diste al dueño. Si la app te pide un código, usá el que te mandó por WhatsApp.</div>
   </div>
 </div>
 
@@ -637,7 +639,7 @@ var __rtPWA = (function() {
         <div id="sidebar-avatar" class="avatar">?</div>
         <div><div id="sidebar-name" class="user-name">—</div><div id="sidebar-email" class="user-email">—</div></div>
       </div>
-      <button id="btn-equipo-sidebar" class="btn-theme-sidebar hidden">👥 Mi equipo</button>
+      <button id="btn-equipo-sidebar" class="btn-theme-sidebar hidden">👥 Chofer general (insumos)</button>
       <button id="btn-theme-sidebar" class="btn-theme-sidebar">🌙 Modo oscuro</button>
       <div class="nav-item" data-page="ajustes"><span class="nav-icon">&#9881;</span>Ajustes y backup</div>
       <button id="btn-logout" class="btn-logout">Cerrar sesión</button>
@@ -661,7 +663,7 @@ var __rtPWA = (function() {
         <div id="topbar-avatar" class="avatar" style="cursor:pointer">?</div>
         <div id="topbar-user-menu" class="hidden" style="position:absolute;top:48px;right:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-md);min-width:200px;z-index:300;padding:8px;">
           <div id="tum-email" style="font-size:12px;color:var(--muted);padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:6px;word-break:break-all">—</div>
-          <button id="btn-equipo-mob" class="hidden" style="width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;color:var(--text);display:flex;align-items:center;gap:8px">👥 Mi equipo</button>
+          <button id="btn-equipo-mob" class="hidden" style="width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;color:var(--text);display:flex;align-items:center;gap:8px">👥 Chofer general (insumos)</button>
           <button id="btn-ajustes-mob" style="width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;color:var(--text);display:flex;align-items:center;gap:8px">⚙️ Ajustes y backup</button>
           <button id="btn-theme-mob" style="width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;color:var(--text);display:flex;align-items:center;gap:8px">🌙 Modo oscuro</button>
           <button id="btn-logout-mob" style="width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;color:var(--danger);display:flex;align-items:center;gap:8px">⏻ Cerrar sesión</button>
@@ -860,9 +862,13 @@ let unsubVehicles=null,currentUser=null,detailTab="docs";
 let logoTapCount=0,logoTapTimer=null,pinBuffer="";
 let isRegister=false;
 let equipoMiembros=null;
-const pendingInviteId=new URLSearchParams(window.location.search).get('invite');
+let actChofer={};          // vehicleId -> {kmLog,combustible,novedades,pendientes}
+let choferesDeVehiculo={}; // vehicleId -> [emails]  (vista del dueño)
+let alertasChofer={};      // vehicleId -> {pend:[],nov:[]}  (vista del dueño)
+const pendingInviteId=(function(){let id=new URLSearchParams(window.location.search).get('invite');try{if(id)localStorage.setItem('rodix-invite',id);else id=localStorage.getItem('rodix-invite');}catch(e){}return id;})();
 function flotaOwnerUid(){return(userDoc?.rolFlota==='chofer'&&userDoc?.flotaId)?userDoc.flotaId:currentUser.uid;}
 function esOwnerFlota(){return!userDoc||userDoc.rolFlota!=='chofer';}
+function esChoferAsignado(){return userDoc?.rolFlota==='chofer'&&!!userDoc?.vehiculoId;}
 async function refreshEquipoMiembros(){
   if(!userDoc?.features?.flotaHabilitada||!esOwnerFlota()){equipoMiembros=null;return;}
   try{
@@ -1003,6 +1009,19 @@ function buildAlerts(vehicles){
       }
     }
   });
+  if(esOwnerFlota()){
+    vehicles.forEach(v=>{
+      const a=alertasChofer[v.id];if(!a)return;
+      const base={vehicleId:v.id,vehicle:sanitizeHTML(`${v.brand} ${v.model}`),plate:sanitizeHTML(v.plate),categoria:"chofer",daysLeft:0};
+      if(a.pend.length){
+        const urg=a.pend.some(p=>p.urgencia==="urgente");
+        alerts.push(Object.assign({id:`${v.id}-ch-pend`,type:"Reparaciones pendientes",level:urg?"critical":"warning",icon:"🛠️",msg:`${a.pend.length} pendiente${a.pend.length>1?"s":""}: ${a.pend.slice(0,3).map(p=>sanitizeHTML(String(p.texto||"").slice(0,40))).join(" · ")}`},base));
+      }
+      if(a.nov.length){
+        alerts.push(Object.assign({id:`${v.id}-ch-nov`,type:"Novedades del chofer",level:"warning",icon:"📝",msg:`${a.nov.length} novedad${a.nov.length>1?"es":""} sin resolver: ${a.nov.slice(0,2).map(p=>sanitizeHTML(String(p.texto||"").slice(0,40))).join(" · ")}`},base));
+      }
+    });
+  }
   return alerts.sort((a,b)=>a.daysLeft-b.daysLeft);
 }
 
@@ -1255,14 +1274,20 @@ document.getElementById("btn-login").addEventListener("click",async()=>{
 document.getElementById("login-pass").addEventListener("keydown",e=>{if(e.key==="Enter")document.getElementById("btn-login").click();});
 document.getElementById("btn-logout").addEventListener("click",async()=>{if(unsubVehicles)unsubVehicles();await signOut(auth);});
 document.getElementById("btn-theme-sidebar").addEventListener("click",toggleTheme);
-document.getElementById("btn-equipo-sidebar").addEventListener("click",openEquipoModal);
+document.getElementById("btn-equipo-sidebar").addEventListener("click",()=>openEquipoModal());
 
-async function openEquipoModal(){
-  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">👥 Mi equipo</span><div class="modal-close" id="modal-close-btn">✕</div></div>
-    <p style="font-size:13px;color:var(--muted);margin-bottom:14px">Invitá choferes para que puedan ver los vehículos y confirmar el checklist diario. No pueden editar ni borrar nada.</p>
-    <button class="btn-sm gold" id="btn-gen-invite" style="width:100%;justify-content:center;margin-bottom:16px">🔗 Generar link de invitación</button>
+async function openEquipoModal(arg){
+  const vid=(typeof arg==="string")?arg:null;
+  const vFijo=vid?vehicles.find(v=>v.id===vid):null;
+  const nombreFijo=vFijo?`${sanitizeHTML(vFijo.brand)} ${sanitizeHTML(vFijo.model)} · ${sanitizeHTML(vFijo.plate)}`:"";
+  const opcionesAuto=vehicles.map(v=>`<option value="${v.id}">${sanitizeHTML(v.brand)} ${sanitizeHTML(v.model)} · ${sanitizeHTML(v.plate)}</option>`).join("");
+  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">${vFijo?"👤 Chofer a cargo":"👥 Chofer general (insumos)"}</span><div class="modal-close" id="modal-close-btn">✕</div></div>
+    ${vFijo
+      ?`<p style="font-size:13px;color:var(--muted);margin-bottom:10px">Invitá al chofer que queda a cargo de este auto. Ve y carga solo este auto: kilometraje, reparaciones, combustible, novedades y reparaciones pendientes. No puede borrar nada y vos ves todo.</p><div style="font-weight:700;font-size:14px;margin-bottom:14px">🚗 ${nombreFijo}</div><input type="hidden" id="inv-auto" value="${vid}"/>`
+      :`<p style="font-size:13px;color:var(--muted);margin-bottom:14px">Invitá a un chofer general: ve toda la flota y confirma el checklist de insumos (ambulancias y similares). No puede borrar nada. Para asignar un chofer a un auto puntual usá el botón «👤 Chofer a cargo» dentro de cada auto.</p><input type="hidden" id="inv-auto" value="__general"/>`}
+    <button class="btn-sm gold" id="btn-gen-invite" style="width:100%;justify-content:center;margin-bottom:16px">🔗 Generar invitación</button>
     <div id="invite-link-box" style="display:none;margin-bottom:16px"></div>
-    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Miembros del equipo</div>
+    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">${vFijo?"Choferes de este auto":"Choferes generales"}</div>
     <div id="equipo-lista">Cargando...</div>
     <div class="modal-footer"><button class="btn-cancel" id="modal-cancel-btn">Cerrar</button></div>
   </div></div>`);
@@ -1270,37 +1295,330 @@ async function openEquipoModal(){
   wrap.querySelector("#modal-cancel-btn").addEventListener("click",closeModal);
   wrap.querySelector(".modal-overlay").addEventListener("click",e=>{if(e.target===e.currentTarget)closeModal();});
   wrap.querySelector("#btn-gen-invite").addEventListener("click",async()=>{
+    const sel=wrap.querySelector("#inv-auto").value;
+    if(!sel){showToast("Elegí primero el auto del chofer","error");return;}
     const btn=wrap.querySelector("#btn-gen-invite");btn.disabled=true;btn.textContent="Generando...";
     try{
-      const ref=await addDoc(collection(db,"invitaciones"),{ownerUid:currentUser.uid,ownerEmail:currentUser.email,rol:"chofer",usado:false,createdAt:serverTimestamp()});
+      const veh=sel==="__general"?null:vehicles.find(v=>v.id===sel);
+      const data={ownerUid:currentUser.uid,ownerEmail:currentUser.email,rol:"chofer",usado:false,createdAt:serverTimestamp()};
+      if(veh){
+        data.vehiculoId=veh.id;
+        data.vehiculoNombre=`${veh.brand} ${veh.model} · ${veh.plate}`;
+        data.venceEn=Timestamp.fromDate(new Date(Date.now()+7*86400000));
+        data.codigo=await chGenerarCodigo();
+      }
+      const ref=await addDoc(collection(db,"invitaciones"),data);
+      if(veh)await setDoc(doc(db,"codigos",data.codigo),{invitacionId:ref.id,ownerUid:currentUser.uid,createdAt:serverTimestamp()});
       const link=`${window.location.origin}${window.location.pathname}?invite=${ref.id}`;
+      const texto=veh
+        ?`Hola! Te invito como chofer a cargo de ${data.vehiculoNombre} en Rodix.\n1) Abrí este link desde Chrome: ${link}\n2) Entrá con tu correo de Google.\n3) Si la app te pide un código, escribí: ${data.codigo}\nLa invitación vence en 7 días.`
+        :`Te invito a unirte al equipo de Rodix para gestionar la flota de vehículos. Entrá a este link para sumarte: ${link}`;
       const box=wrap.querySelector("#invite-link-box");
       box.style.display="block";
-      box.innerHTML=`<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Compartí este link con el chofer (vence al usarse una vez):</div><div style="display:flex;gap:6px"><input readonly value="${link}" style="flex:1;font-size:12px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px"/><button class="btn-sm" id="btn-copy-invite">Copiar</button><button class="btn-sm" id="btn-whatsapp-invite" style="background:#25D366;color:#fff;border-color:#25D366">📲 WhatsApp</button></div>`;
+      box.innerHTML=`<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Compartí este mensaje con el chofer (la invitación se usa una sola vez${veh?" y vence en 7 días":""}):</div>
+        <textarea readonly id="inv-texto" rows="${veh?6:4}" style="width:100%;font-size:12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;color:var(--text)">${sanitizeHTML(texto)}</textarea>
+        ${veh?`<div style="font-size:13px;margin:8px 0">Código de respaldo: <strong style="font-size:18px;letter-spacing:2px">${data.codigo}</strong></div>`:""}
+        <div style="display:flex;gap:6px;margin-top:6px"><button class="btn-sm" id="btn-copy-invite">📋 Copiar</button><button class="btn-sm gold" id="btn-whatsapp-invite">💬 Enviar por WhatsApp</button></div>`;
       box.querySelector("#btn-copy-invite").addEventListener("click",()=>{
-        navigator.clipboard?.writeText(link).then(()=>showToast("Link copiado")).catch(e => logError('catch', e));
+        navigator.clipboard?.writeText(texto).then(()=>showToast("Mensaje copiado")).catch(e=>logError('catch',e));
       });
       box.querySelector("#btn-whatsapp-invite").addEventListener("click",()=>{
-        const texto=encodeURIComponent(`Te invito a unirte al equipo de Rodix para gestionar la flota de vehículos. Entrá a este link para sumarte: ${link}`);
-        window.open(`https://wa.me/?text=${texto}`,"_blank");
+        window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
       });
-    }catch(e){showToast("Error al generar el link","error");}
-    btn.disabled=false;btn.textContent="🔗 Generar link de invitación";
+    }catch(e){logError('catch',e);showToast("Error al generar la invitación","error");}
+    btn.disabled=false;btn.textContent="🔗 Generar invitación";
   });
   const lista=wrap.querySelector("#equipo-lista");
   try{
     const snap=await getDocs(query(collection(db,"usuarios"),where("flotaId","==",currentUser.uid),where("rolFlota","==","chofer")));
-    if(snap.empty){lista.innerHTML='<div style="font-size:13px;color:var(--muted)">Todavía no invitaste a nadie.</div>';}
+    const docsF=snap.docs.filter(d=>{const u=d.data();return vid?u.vehiculoId===vid:!u.vehiculoId;});
+    if(!docsF.length){lista.innerHTML='<div style="font-size:13px;color:var(--muted)">Todavía no invitaste a nadie.</div>';}
     else{
-      lista.innerHTML=snap.docs.map(d=>{const u=d.data();return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)"><span style="font-size:13px">${sanitizeHTML(u.email)}</span><button class="btn-sm danger" data-remove-chofer="${d.id}" style="font-size:11px;padding:4px 10px;color:var(--danger);border-color:#fca5a5">Quitar</button></div>`;}).join("");
+      lista.innerHTML=docsF.map(d=>{
+        const u=d.data();
+        const auto=u.vehiculoId?vehicles.find(v=>v.id===u.vehiculoId):null;
+        const etiqueta=u.vehiculoId?(auto?`🚗 ${sanitizeHTML(auto.brand)} ${sanitizeHTML(auto.model)} · ${sanitizeHTML(auto.plate)}`:"🚗 Auto asignado"):"Chofer general (checklist)";
+        return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);gap:8px"><div style="min-width:0"><div style="font-size:13px;overflow:hidden;text-overflow:ellipsis">${sanitizeHTML(u.email)}</div><div style="font-size:11px;color:var(--muted)">${etiqueta}</div></div><button class="btn-sm" data-remove-chofer="${d.id}" style="color:var(--danger)">Quitar</button></div>`;
+      }).join("");
       lista.querySelectorAll("[data-remove-chofer]").forEach(b=>b.addEventListener("click",async()=>{
-        if(!confirm("¿Quitar a esta persona del equipo? Deja de ver los vehículos de la flota."))return;
-        await updateDoc(doc(db,"usuarios",b.dataset.removeChofer),{flotaId:b.dataset.removeChofer,rolFlota:"owner"});
-        showToast("Persona removida del equipo");refreshEquipoMiembros();openEquipoModal();
+        if(!confirm("¿Quitar a esta persona del equipo? Deja de ver tu flota. Lo que ya cargó se conserva."))return;
+        await updateDoc(doc(db,"usuarios",b.dataset.removeChofer),{flotaId:b.dataset.removeChofer,rolFlota:"owner",vehiculoId:null});
+        showToast("Persona removida del equipo");refreshEquipoMiembros();chRefrescarOwner();openEquipoModal(vid);
       }));
     }
   }catch(e){lista.innerHTML='<div style="font-size:13px;color:var(--muted)">No se pudo cargar el equipo.</div>';}
 }
+
+// ══════════ v1.10 · CHOFER ASIGNADO A UN AUTO ══════════
+// Estructura (todo SOLO AGREGA, no toca datos existentes):
+//   usuarios/{uid}.vehiculoId                      -> auto asignado al chofer (si no hay, es chofer general como antes)
+//   invitaciones/{id}.vehiculoId/codigo/venceEn    -> invitación para un auto puntual
+//   codigos/{6 dígitos}                            -> apunta a la invitación (respaldo si se pierde el link)
+//   vehicles/{id}/kmLog | combustible | novedades | pendientes   -> lo que carga el chofer
+//   vehicles/{id}/services con origen:'chofer'     -> reparaciones que carga el chofer
+const CH_COL=["kmLog","combustible","novedades","pendientes"];
+let chRefrescando=false;
+
+function chHoy(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function chFecha(x){try{if(x&&x.toDate)return x.toDate();if(typeof x==="string"&&x)return new Date(x.length<=10?x+"T12:00:00":x);}catch(e){}return null;}
+function chOrden(a,b){const A=chFecha(a.createdAt)||chFecha(a.fecha)||new Date(0),B=chFecha(b.createdAt)||chFecha(b.fecha)||new Date(0);return B-A;}
+function chFmt(x){const f=chFecha(x);return f?f.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"2-digit"})+" "+f.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"}):"";}
+function chQuien(it){return sanitizeHTML(String(it.por||it.cargadoPor||"").split("@")[0]);}
+function chErrorAmigable(e){
+  if(e&&e.code==="permission-denied")return"No tenés permiso para esta acción.";
+  return(e&&e.message&&!/^Firebase|^FirebaseError/.test(e.message))?e.message:"No se pudo guardar. Probá de nuevo.";
+}
+function chExigirOnline(){if(typeof estaOnline!=="undefined"&&!estaOnline)throw new Error("Sin conexión. Cargalo cuando tengas señal.");}
+
+async function chCargar(v){
+  const out={};
+  await Promise.all(CH_COL.map(async c=>{
+    try{const sn=await getDocs(collection(db,"vehicles",v.id,c));out[c]=sn.docs.map(d=>({id:d.id,...d.data()})).sort(chOrden);}
+    catch(e){out[c]=[];logError("catch",e);}
+  }));
+  actChofer[v.id]=out;return out;
+}
+
+// ── Dueño: avisos de pendientes/novedades abiertas de los autos con chofer ──
+async function chRefrescarOwner(){
+  if(chRefrescando||!currentUser||!esOwnerFlota()||!userDoc?.features?.flotaHabilitada)return;
+  chRefrescando=true;
+  try{
+    const us=await getDocs(query(collection(db,"usuarios"),where("flotaId","==",currentUser.uid),where("rolFlota","==","chofer")));
+    const mapa={};
+    us.docs.forEach(d=>{const u=d.data();if(u.vehiculoId)(mapa[u.vehiculoId]=mapa[u.vehiculoId]||[]).push(u.email);});
+    choferesDeVehiculo=mapa;
+    const nuevo={};
+    await Promise.all(Object.keys(mapa).map(async vid=>{
+      try{
+        const [p,n]=await Promise.all([
+          getDocs(query(collection(db,"vehicles",vid,"pendientes"),where("estado","==","pendiente"))),
+          getDocs(query(collection(db,"vehicles",vid,"novedades"),where("estado","==","abierta")))
+        ]);
+        nuevo[vid]={pend:p.docs.map(d=>d.data()),nov:n.docs.map(d=>d.data())};
+      }catch(e){logError("catch",e);}
+    }));
+    const antes=JSON.stringify(alertasChofer);alertasChofer=nuevo;
+    if(JSON.stringify(nuevo)!==antes){updateAlertBadge();if(currentPage==="alerts"||currentPage==="dashboard")renderCurrentPage();}
+  }catch(e){logError("catch",e);}
+  chRefrescando=false;
+}
+
+// ── Unirse a la flota (link o código) ──
+async function chGenerarCodigo(){
+  for(let i=0;i<10;i++){
+    const c=String(Math.floor(100000+Math.random()*900000));
+    const sn=await getDoc(doc(db,"codigos",c));
+    if(!sn.exists())return c;
+  }
+  throw new Error("No se pudo generar el código");
+}
+async function chUnirse(invId,userRef){
+  const invRef=doc(db,"invitaciones",invId);
+  const invSnap=await getDoc(invRef);
+  if(!invSnap.exists())return"noexiste";
+  const inv=invSnap.data();
+  if(inv.usado)return"usado";
+  if(inv.ownerUid===currentUser.uid)return"propia";
+  const vence=chFecha(inv.venceEn);
+  if(vence&&vence<new Date())return"vencida";
+  const upd={flotaId:inv.ownerUid,rolFlota:"chofer",inviteId:invId};
+  if(inv.vehiculoId)upd.vehiculoId=inv.vehiculoId;
+  await updateDoc(userRef,upd);
+  await updateDoc(invRef,{usado:true,usadoPor:currentUser.email,usadoUid:currentUser.uid});
+  Object.assign(userDoc,upd);
+  return"ok";
+}
+function abrirUnirseConCodigo(){
+  chForm("🔑 Soy chofer: tengo un código",[{id:"cod",l:"Código de 6 dígitos que te mandó el dueño por WhatsApp",tipo:"text",ph:"123456",modo:"numeric"}],async vals=>{
+    const cod=String(vals.cod||"").replace(/\D/g,"");
+    if(cod.length!==6)throw new Error("El código tiene 6 dígitos");
+    chExigirOnline();
+    const c=await getDoc(doc(db,"codigos",cod));
+    if(!c.exists())throw new Error("Código incorrecto");
+    const r=await chUnirse(c.data().invitacionId,doc(db,"usuarios",currentUser.uid));
+    if(r==="ok"){showToast("Listo, ya sos chofer");setTimeout(()=>location.reload(),900);return;}
+    throw new Error(r==="usado"?"Ese código ya fue usado":r==="vencida"?"El código venció. Pedile uno nuevo al dueño.":"Código no válido");
+  },"Unirme");
+}
+
+// ── Formulario genérico ──
+function chForm(titulo,campos,guardar,boton){
+  const campo=c=>{
+    const id="ch-"+c.id;
+    if(c.tipo==="area")return`<textarea id="${id}" rows="3" maxlength="500" placeholder="${sanitizeHTML(c.ph||"")}" style="width:100%"></textarea>`;
+    if(c.tipo==="sel")return`<select id="${id}">${c.op.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join("")}</select>`;
+    return`<input id="${id}" type="${c.tipo||"text"}" ${c.tipo==="number"?'step="any" min="0" inputmode="decimal"':""}${c.modo?` inputmode="${c.modo}"`:""} placeholder="${sanitizeHTML(c.ph||"")}" value="${sanitizeHTML(String(c.val??""))}"/>`;
+  };
+  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">${titulo}</span><div class="modal-close" id="ch-x">✕</div></div>
+    ${campos.map(c=>`<div class="field"><label>${c.l}</label>${campo(c)}</div>`).join("")}
+    <div class="modal-footer"><button class="btn-cancel" id="ch-cancel">Cancelar</button><button class="btn-save" id="ch-save">${boton||"Guardar"}</button></div></div></div>`);
+  wrap.querySelector("#ch-x").addEventListener("click",closeModal);
+  wrap.querySelector("#ch-cancel").addEventListener("click",closeModal);
+  wrap.querySelector(".modal-overlay").addEventListener("click",e=>{if(e.target===e.currentTarget)closeModal();});
+  wrap.querySelector("#ch-save").addEventListener("click",async()=>{
+    const b=wrap.querySelector("#ch-save"),t=b.textContent,vals={};
+    campos.forEach(c=>{vals[c.id]=wrap.querySelector("#ch-"+c.id).value.trim();});
+    b.disabled=true;b.textContent="Guardando...";
+    try{await guardar(vals);closeModal();}
+    catch(e){logError("catch",e);showToast(chErrorAmigable(e),"error");b.disabled=false;b.textContent=t;}
+  });
+  const primero=wrap.querySelector("input,textarea");if(primero)setTimeout(()=>primero.focus(),50);
+  return wrap;
+}
+
+async function chRefrescarVista(v){
+  delete actChofer[v.id];
+  await chCargar(v);
+  chRefrescarOwner();
+  if(currentPage==="vehicle-detail"){const vv=vehicles.find(x=>x.id===v.id)||v;renderTabContent(vv);}
+}
+function chBase(extra){return Object.assign({fecha:chHoy(),por:currentUser.email,uid:currentUser.uid,createdAt:serverTimestamp()},extra);}
+
+// ── Acciones del chofer (y del dueño, si quiere cargar algo) ──
+function chAccion(a,v){
+  if(a==="rep"){openAddServiceModal(v);return;}
+  if(a==="km"){
+    chForm("📍 Cargar kilometraje",[{id:"km",l:`Kilometraje actual del auto (último: ${fmtNum(v.km)} km)`,tipo:"number",modo:"numeric",ph:String(v.km||"")}],async vals=>{
+      const n=parseInt(vals.km,10);
+      if(!n||n<=0)throw new Error("Escribí el kilometraje que marca el tablero");
+      if(n<(v.km||0))throw new Error("No puede ser menor al último cargado ("+fmtNum(v.km)+" km). Si hay un error, avisale al dueño.");
+      chExigirOnline();
+      await addDoc(collection(db,"vehicles",v.id,"kmLog"),chBase({km:n}));
+      await updateDoc(doc(db,"vehicles",v.id),{km:n,kmActualizadoEn:serverTimestamp(),kmActualizadoPor:currentUser.email});
+      showToast("Kilometraje cargado");await chRefrescarVista(v);
+    },"Guardar km");
+  }else if(a==="comb"){
+    chForm("⛽ Cargar combustible",[
+      {id:"fecha",l:"Fecha",tipo:"date",val:chHoy()},
+      {id:"litros",l:"Litros",tipo:"number",ph:"35"},
+      {id:"monto",l:"Monto pagado (ARS)",tipo:"number",modo:"numeric",ph:"45000"},
+      {id:"km",l:"Km en ese momento (opcional)",tipo:"number",modo:"numeric",ph:String(v.km||"")}
+    ],async vals=>{
+      const litros=parseFloat(vals.litros),monto=parseFloat(vals.monto);
+      if(!litros||litros<=0)throw new Error("Escribí los litros cargados");
+      if(!monto||monto<=0)throw new Error("Escribí el monto pagado");
+      chExigirOnline();
+      await addDoc(collection(db,"vehicles",v.id,"combustible"),chBase({fecha:vals.fecha||chHoy(),litros,monto,km:parseInt(vals.km,10)||null}));
+      showToast("Carga de combustible guardada");await chRefrescarVista(v);
+    },"Guardar carga");
+  }else if(a==="nov"){
+    chForm("📝 Contar una novedad",[{id:"texto",l:"¿Qué pasó? (golpe, luz rota, ruido raro, etc.)",tipo:"area",ph:"Ej.: se rayó la puerta trasera derecha"}],async vals=>{
+      if(vals.texto.length<3)throw new Error("Contá qué pasó");
+      chExigirOnline();
+      await addDoc(collection(db,"vehicles",v.id,"novedades"),chBase({texto:vals.texto.slice(0,500),estado:"abierta"}));
+      showToast("Novedad enviada al dueño");await chRefrescarVista(v);
+    },"Enviar");
+  }else if(a==="pend"){
+    chForm("🛠️ Anotar reparación pendiente",[
+      {id:"texto",l:"¿Qué hay que arreglar?",tipo:"area",ph:"Ej.: cambiar pastillas de freno delanteras"},
+      {id:"urgencia",l:"Urgencia",tipo:"sel",op:[["normal","Normal"],["urgente","Urgente"]]}
+    ],async vals=>{
+      if(vals.texto.length<3)throw new Error("Contá qué hay que arreglar");
+      chExigirOnline();
+      await addDoc(collection(db,"vehicles",v.id,"pendientes"),chBase({texto:vals.texto.slice(0,500),urgencia:vals.urgencia==="urgente"?"urgente":"normal",estado:"pendiente"}));
+      showToast("Pendiente anotado");await chRefrescarVista(v);
+    },"Anotar");
+  }
+}
+function chBotonesHTML(){
+  return`<button class="btn-sm gold" data-ch-accion="km">📍 Cargar km</button><button class="btn-sm" data-ch-accion="rep">🔧 Reparación</button><button class="btn-sm" data-ch-accion="pend">🛠️ Pendiente</button><button class="btn-sm" data-ch-accion="comb">⛽ Combustible</button><button class="btn-sm" data-ch-accion="nov">📝 Novedad</button>`;
+}
+function chTabsChoferHTML(){
+  const t=[["km","📍 Kilometraje"],["rep","🔧 Reparaciones"],["pend","🛠️ Pendientes"],["comb","⛽ Combustible"],["nov","📝 Novedades"]];
+  return t.map(x=>`<div class="tab${detailTab===x[0]?" active":""}" id="tab-${x[0]}" data-chtab="${x[0]}">${x[1]}</div>`).join("");
+}
+function chCablearBotones(el,v){
+  el.querySelectorAll("[data-ch-accion]").forEach(b=>{if(b.dataset.chok)return;b.dataset.chok="1";b.addEventListener("click",()=>chAccion(b.dataset.chAccion,v));});
+}
+
+// ── Listas ──
+function chItemHTML(col,it,esDueno){
+  const cab=`<span style="font-size:11px;color:var(--muted)">${chFmt(it.createdAt||it.fecha)}${it.por?" · "+chQuien(it):""}</span>`;
+  let cuerpo="",acc="";
+  if(col==="kmLog")cuerpo=`<strong>📍 ${fmtNum(it.km)} km</strong>`;
+  else if(col==="combustible")cuerpo=`<strong>⛽ ${sanitizeHTML(String(it.litros))} L</strong> · ${fmtARS(it.monto||0)}${it.km?` · ${fmtNum(it.km)} km`:""}`;
+  else if(col==="novedades"){
+    const ab=it.estado==="abierta";
+    cuerpo=`${sanitizeHTML(it.texto||"")} <span class="alert-tag ${ab?"warn":""}" style="margin-left:6px">${ab?"Abierta":"Resuelta"}</span>`;
+    if(esDueno&&ab)acc=`<button class="btn-sm" data-ch-res="novedades" data-id="${it.id}">✔ Resuelta</button>`;
+  }else if(col==="pendientes"){
+    const pe=it.estado==="pendiente";
+    cuerpo=`${sanitizeHTML(it.texto||"")} <span class="alert-tag ${pe?(it.urgencia==="urgente"?"bad":"warn"):""}" style="margin-left:6px">${pe?(it.urgencia==="urgente"?"Urgente":"Pendiente"):"Hecha"}</span>`;
+    if(esDueno&&pe)acc=`<button class="btn-sm" data-ch-res="pendientes" data-id="${it.id}">✔ Hecha</button>`;
+  }
+  if(esDueno)acc+=`<button class="btn-sm" data-ch-del="${col}" data-id="${it.id}" title="Borrar" style="color:var(--danger)">🗑</button>`;
+  return`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)"><div style="min-width:0"><div style="font-size:14px">${cuerpo}</div>${cab}</div><div style="display:flex;gap:6px;flex-shrink:0">${acc}</div></div>`;
+}
+const CH_TAB={
+  km:{col:"kmLog",vacio:"Todavía no se cargó ningún kilometraje.",btn:["km","📍 Cargar kilometraje"]},
+  comb:{col:"combustible",vacio:"Todavía no se cargó combustible.",btn:["comb","⛽ Cargar combustible"]},
+  nov:{col:"novedades",vacio:"Sin novedades.",btn:["nov","📝 Contar una novedad"]},
+  pend:{col:"pendientes",vacio:"No hay reparaciones pendientes anotadas.",btn:["pend","🛠️ Anotar pendiente"]}
+};
+function chListaHTML(t,v,d){
+  const c=CH_TAB[t],items=d[c.col]||[],dueno=esOwnerFlota();
+  return`<div class="card" style="padding:16px 18px">
+    ${t==="km"?`<div style="font-size:13px;color:var(--muted);margin-bottom:4px">Kilometraje actual</div><div style="font-size:26px;font-weight:800;margin-bottom:12px">${fmtNum(v.km)} km</div>`:""}
+    <button class="btn-sm gold" data-ch-accion="${c.btn[0]}" style="margin-bottom:12px">${c.btn[1]}</button>
+    ${items.length?items.map(it=>chItemHTML(c.col,it,dueno)).join(""):`<div style="font-size:13px;color:var(--muted);padding:14px 0">${c.vacio}</div>`}
+  </div>`;
+}
+function chRepHTML(v){
+  const lista=(v.services||[]).slice();
+  const yo=currentUser?.email;
+  return`<div class="card" style="padding:16px 18px">
+    <button class="btn-sm gold" data-ch-accion="rep" style="margin-bottom:12px">🔧 Registrar reparación</button>
+    ${lista.length?lista.map(s=>{
+      const verCosto=s.cost>0&&(esOwnerFlota()||s.cargadoPor===yo);
+      return`<div style="padding:10px 0;border-bottom:1px solid var(--border)"><div style="font-size:14px"><strong>${sanitizeHTML(s.type)}</strong> <span style="font-size:12px;color:var(--muted)">${s.done?sanitizeHTML(s.performedAt||""):"Próximo"}</span>${s.origen==="chofer"?` <span style="font-size:11px;color:var(--blue)">👤 ${chQuien(s)}</span>`:""}</div><div style="font-size:12px;color:var(--muted)">${s.km?`Km: ${fmtNum(s.km)} `:""}${s.workshop?`· Taller: ${sanitizeHTML(s.workshop)} `:""}${verCosto?`· Costo: ${fmtARS(s.cost)}`:""}</div></div>`;
+    }).join(""):'<div style="font-size:13px;color:var(--muted);padding:14px 0">Todavía no hay reparaciones registradas.</div>'}
+  </div>`;
+}
+function chOwnerHTML(v,d){
+  const ch=choferesDeVehiculo[v.id]||[];
+  const sec=(titulo,col,max)=>{
+    const items=(d[col]||[]).slice(0,max);
+    return`<div class="card" style="padding:16px 18px;margin-top:14px"><div class="sec-title" style="margin-bottom:6px">${titulo}</div>${items.length?items.map(it=>chItemHTML(col,it,true)).join(""):'<div style="font-size:13px;color:var(--muted);padding:8px 0">Sin registros.</div>'}</div>`;
+  };
+  return`<div class="card" style="padding:16px 18px"><div style="font-size:13px;color:var(--muted);margin-bottom:4px">Chofer a cargo</div>
+    ${ch.length?`<div style="font-size:15px;font-weight:700">${ch.map(sanitizeHTML).join(" · ")}</div>`:`<div style="font-size:13px;color:var(--muted)">Todavía no hay un chofer a cargo de este auto.</div>`}
+    <button class="btn-sm gold" id="ch-invitar" style="margin-top:10px">👤 Invitar al chofer a cargo</button></div>
+    ${sec("🛠️ Reparaciones pendientes","pendientes",20)}
+    ${sec("📝 Novedades","novedades",20)}
+    ${sec("📍 Kilometraje cargado","kmLog",10)}
+    ${sec("⛽ Combustible","combustible",10)}`;
+}
+function chCablearAcciones(el,v){
+  el.querySelector("#ch-invitar")?.addEventListener("click",()=>openEquipoModal(v.id));
+  el.querySelectorAll("[data-ch-res]").forEach(b=>b.addEventListener("click",async()=>{
+    const col=b.dataset.chRes;b.disabled=true;
+    try{
+      await updateDoc(doc(db,"vehicles",v.id,col,b.dataset.id),{estado:col==="pendientes"?"hecha":"resuelta",resueltaEn:serverTimestamp(),resueltaPor:currentUser.email});
+      showToast(col==="pendientes"?"Marcado como hecho":"Marcada como resuelta");await chRefrescarVista(v);
+    }catch(e){logError("catch",e);showToast(chErrorAmigable(e),"error");b.disabled=false;}
+  }));
+  el.querySelectorAll("[data-ch-del]").forEach(b=>b.addEventListener("click",async()=>{
+    if(!confirm("¿Borrar este registro? No se puede deshacer."))return;
+    try{await deleteDoc(doc(db,"vehicles",v.id,b.dataset.chDel,b.dataset.id));showToast("Registro borrado");await chRefrescarVista(v);}
+    catch(e){logError("catch",e);showToast(chErrorAmigable(e),"error");}
+  }));
+}
+function chRenderTab(v,el){
+  const t=detailTab;
+  if(!["km","rep","pend","comb","nov","chofer"].includes(t))return false;
+  if(t==="rep"){el.innerHTML=chRepHTML(v);chCablearBotones(el,v);return true;}
+  el.innerHTML=spinnerHTML();
+  const dibujar=d=>{
+    if(detailTab!==t||document.getElementById("tab-content")!==el)return;
+    el.innerHTML=t==="chofer"?chOwnerHTML(v,d):chListaHTML(t,v,d);
+    chCablearBotones(el,v);chCablearAcciones(el,v);
+  };
+  if(actChofer[v.id])dibujar(actChofer[v.id]);
+  chCargar(v).then(dibujar);
+  return true;
+}
+// ══════════ FIN v1.10 CHOFER ASIGNADO ══════════
 
 // ── MENÚ DEL AVATAR (visible siempre, incluido mobile) ─────
 document.getElementById("topbar-avatar").addEventListener("click",e=>{
@@ -1373,17 +1691,11 @@ onAuthStateChanged(auth,async user=>{
 
     if(pendingInviteId&&userDoc.rolFlota!=='chofer'){
       try{
-        const invRef=doc(db,'invitaciones',pendingInviteId);
-        const invSnap=await getDoc(invRef);
-        if(invSnap.exists()&&!invSnap.data().usado&&invSnap.data().ownerUid!==user.uid){
-          const inv=invSnap.data();
-          await updateDoc(userRef,{flotaId:inv.ownerUid,rolFlota:'chofer',inviteId:pendingInviteId});
-          await updateDoc(invRef,{usado:true,usadoPor:user.email,usadoUid:user.uid});
-          userDoc.flotaId=inv.ownerUid;userDoc.rolFlota='chofer';
-          showToast('Te uniste a la flota correctamente');
-        }else if(invSnap.exists()&&invSnap.data().usado){
-          showToast('Ese link de invitación ya fue usado','error');
-        }
+        const r=await chUnirse(pendingInviteId,userRef);
+        if(r==='ok')showToast('Te uniste a la flota correctamente');
+        else if(r==='usado')showToast('Ese link de invitación ya fue usado','error');
+        else if(r==='vencida')showToast('Esa invitación venció. Pedile al dueño una nueva.','error');
+        try{localStorage.removeItem('rodix-invite');}catch(e){}
       }catch(e){console.error(e);}
     }
 
@@ -1423,6 +1735,7 @@ function aplicarPermisosFlota(){
   document.getElementById('btn-equipo-sidebar')?.classList.toggle('hidden',!puedeEquipo);
   document.getElementById('btn-equipo-mob')?.classList.toggle('hidden',!puedeEquipo);
   document.getElementById('btn-ajustes-mob')?.classList.toggle('hidden',esChofer);
+  document.querySelectorAll('.nav-item[data-page="vehicles"],.nav-item[data-page="alerts"],.mob-nav-item[data-page="vehicles"],.mob-nav-item[data-page="alerts"]').forEach(e=>e.classList.toggle('hidden',esChoferAsignado()));
   refreshEquipoMiembros();
 }
 
@@ -1430,8 +1743,9 @@ function aplicarPermisosFlota(){
 let refreshIntervalId=null;
 function startListening(){
   loading=true;
-  const q=query(collection(db,"vehicles"),where("uid","==",flotaOwnerUid()),orderBy("createdAt","desc"));
-  unsubVehicles=onSnapshot(q,async snap=>{
+  const q=esChoferAsignado()?doc(db,"vehicles",userDoc.vehiculoId):query(collection(db,"vehicles"),where("uid","==",flotaOwnerUid()),orderBy("createdAt","desc"));
+  unsubVehicles=onSnapshot(q,async snapRaw=>{
+    const snap=esChoferAsignado()?{docs:snapRaw.exists()?[snapRaw]:[]}:snapRaw;
     const checklistOn=!!userDoc?.features?.checklistHabilitado;
     const vList=await Promise.all(snap.docs.map(async vDoc=>{
       const v={id:vDoc.id,...vDoc.data()};
@@ -1445,7 +1759,7 @@ function startListening(){
       }
       return{...v,docs:docsData,services:svcData,insumos:insumosData,revisionHoy:ultimaRevision,status:calcVehicleStatus(docsData)};
     }));
-    vehicles=vList;loading=false;renderCurrentPage();updateAlertBadge();
+    vehicles=vList;loading=false;renderCurrentPage();updateAlertBadge();chRefrescarOwner();
   },err=>{
     console.error("Error cargando vehículos:",err);
     loading=false;
@@ -1463,7 +1777,9 @@ async function refrescarSilencioso(){
   if(!currentUser)return;
   try{
     const checklistOn=!!userDoc?.features?.checklistHabilitado;
-    const snap=await getDocs(query(collection(db,"vehicles"),where("uid","==",flotaOwnerUid()),orderBy("createdAt","desc")));
+    let snap;
+    if(esChoferAsignado()){const uno=await getDoc(doc(db,"vehicles",userDoc.vehiculoId));snap={docs:uno.exists()?[uno]:[]};}
+    else snap=await getDocs(query(collection(db,"vehicles"),where("uid","==",flotaOwnerUid()),orderBy("createdAt","desc")));
     const vList=await Promise.all(snap.docs.map(async vDoc=>{
       const v={id:vDoc.id,...vDoc.data()};
       const docsSnap=await getDocs(collection(db,"vehicles",vDoc.id,"docs"));
@@ -1479,7 +1795,7 @@ async function refrescarSilencioso(){
       }
       return{...v,docs:docsData,services:svcData,insumos:insumosData,revisionHoy:ultimaRevision,status:calcVehicleStatus(docsData)};
     }));
-    vehicles=vList;renderCurrentPage();updateAlertBadge();
+    vehicles=vList;renderCurrentPage();updateAlertBadge();chRefrescarOwner();
   }catch(e){console.error("Error en refresco silencioso:",e);}
 }
 
@@ -1498,7 +1814,7 @@ document.querySelectorAll(".nav-item[data-page]").forEach(el=>{el.addEventListen
 document.querySelectorAll(".mob-nav-item[data-page]").forEach(el=>{el.addEventListener("click",()=>navigateTo(el.dataset.page));});
 document.getElementById("topbar-alerts-btn").addEventListener("click",()=>navigateTo("alerts"));
 
-function navigateTo(page,extra){ if(page==="ajustes"){document.querySelectorAll(".page").forEach(p=>p.classList.add("hidden"));document.querySelectorAll(".nav-item[data-page],.mob-nav-item[data-page]").forEach(e=>{e.classList.toggle("active",e.dataset.page==="ajustes");});document.getElementById("page-ajustes").classList.remove("hidden");renderAjustes();return;}
+function navigateTo(page,extra){ if(esChoferAsignado()&&['dashboard','vehicles','alerts','vehicle-detail'].includes(page)){page='vehicle-detail';extra=userDoc.vehiculoId;} if(page==="ajustes"){document.querySelectorAll(".page").forEach(p=>p.classList.add("hidden"));document.querySelectorAll(".nav-item[data-page],.mob-nav-item[data-page]").forEach(e=>{e.classList.toggle("active",e.dataset.page==="ajustes");});document.getElementById("page-ajustes").classList.remove("hidden");renderAjustes();return;}
   if(extra)selectedVehicleId=extra;
   currentPage=page;
   document.querySelectorAll(".nav-item[data-page]").forEach(el=>{el.classList.toggle("active",el.dataset.page===page||(page==="vehicle-detail"&&el.dataset.page==="vehicles"));});
@@ -1549,7 +1865,7 @@ function renderDashboard(){
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">⚠️</span><span class="kpi-badge warn">Atención</span></div><div class="kpi-value" style="color:var(--warn)">${vehicles.filter(v=>v.status==="warn").length}</div><div class="kpi-label">Próximos a vencer</div></div>
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">🚨</span><span class="kpi-badge bad">Crítico</span></div><div class="kpi-value" style="color:var(--danger)">${vehicles.filter(v=>v.status==="bad").length}</div><div class="kpi-label">Requieren acción</div></div>
     </div>
-    ${vehicles.length===0?`<div class="empty"><div class="empty-icon">🚗</div><div class="empty-msg">No hay vehículos cargados</div><div class="empty-sub">Agregá tu primer vehículo desde Vehículos</div></div>`:`
+    ${vehicles.length===0?`<div class="empty"><div class="empty-icon">🚗</div><div class="empty-msg">No hay vehículos cargados</div><div class="empty-sub">Agregá tu primer vehículo desde Vehículos</div>${esOwnerFlota()?`<button class="btn-sm" id="btn-unirse-codigo" style="margin-top:14px">🔑 Soy chofer: tengo un código de invitación</button>`:""}</div>`:`
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px" class="dash-two-col fade">
       <div>
         <div class="sec-header"><span class="sec-title">Flota</span><button class="btn-sm" id="dash-ver-flota">Ver todo →</button></div>
@@ -1565,9 +1881,10 @@ function renderDashboard(){
         </div>`}
       </div>
     </div>`}`;
+  el.querySelector("#btn-unirse-codigo")?.addEventListener("click",abrirUnirseConCodigo);
   el.querySelector("#dash-ver-flota")?.addEventListener("click",()=>navigateTo("vehicles"));
   el.querySelector("#dash-ver-alertas")?.addEventListener("click",()=>navigateTo("alerts"));
-  el.querySelector("#kpi-equipo")?.addEventListener("click",openEquipoModal);
+  el.querySelector("#kpi-equipo")?.addEventListener("click",()=>openEquipoModal());
   el.querySelectorAll(".vehicle-card[data-vid]").forEach(card=>{card.addEventListener("click",()=>navigateTo("vehicle-detail",card.dataset.vid));});
   el.querySelectorAll(".alert-row[data-vid]").forEach(row=>{row.addEventListener("click",()=>navigateTo("vehicle-detail",row.dataset.vid));});
 }
@@ -1604,7 +1921,7 @@ function renderVehicleDetail(){
   if(!v){el.innerHTML='<div class="empty"><div class="empty-msg">Vehículo no encontrado</div></div>';return;}
   const totalCost=v.services.filter(s=>s.done).reduce((a,s)=>a+(s.cost||0),0);
   el.innerHTML=`
-    <div style="margin-bottom:16px" class="fade"><button class="btn-sm" id="btn-back-vehicles">← Volver</button></div>
+    ${esChoferAsignado()?"":'<div style="margin-bottom:16px" class="fade"><button class="btn-sm" id="btn-back-vehicles">← Volver</button></div>'}
     <div class="detail-header fade">
       <span class="detail-img">${vehicleIconSVG(v.color,48)}</span>
       <div class="detail-info">
@@ -1619,7 +1936,7 @@ function renderVehicleDetail(){
       </div>
       <div class="detail-actions">
         <div class="status-pill s-${v.status}" style="font-size:13px;padding:6px 14px;text-align:center">${v.status==="ok"?"✅ Al día":v.status==="warn"?"⚠️ Atención":"🚨 Crítico"}</div>
-        ${esOwnerFlota()?`<button class="btn-sm" id="btn-edit-vehicle">✏️ Editar</button><button class="btn-sm" id="btn-add-doc">＋ Documento</button><button class="btn-sm gold" id="btn-add-service">＋ Service</button>`:""}
+        ${esOwnerFlota()?`<button class="btn-sm" id="btn-edit-vehicle">✏️ Editar</button><button class="btn-sm" id="btn-add-doc">＋ Documento</button><button class="btn-sm gold" id="btn-add-service">＋ Service</button>${userDoc?.features?.flotaHabilitada?`<button class="btn-sm" id="btn-chofer-cargo">👤 Chofer a cargo</button>`:""}`:""}${esChoferAsignado()?chBotonesHTML():""}
       </div>
     </div>
     ${esOwnerFlota()?`<div class="kpi-grid fade" style="grid-template-columns:repeat(3,1fr);margin-bottom:24px">
@@ -1630,17 +1947,24 @@ function renderVehicleDetail(){
     <div class="tabs fade">
       ${esOwnerFlota()?`<div class="tab${detailTab==="docs"?" active":""}" id="tab-docs">📋 Documentos</div>
       <div class="tab${detailTab==="services"?" active":""}" id="tab-services">🔧 Historial de service</div>`:""}
+      ${esChoferAsignado()?chTabsChoferHTML():""}
       ${userDoc?.features?.checklistHabilitado?`<div class="tab${detailTab==="insumos"||!esOwnerFlota()?" active":""}" id="tab-insumos">🩹 Insumos</div>`:""}
+      ${esOwnerFlota()&&userDoc?.features?.flotaHabilitada?`<div class="tab" id="tab-chofer">👤 Chofer</div>`:""}
     </div>
     <div id="tab-content" class="fade"></div>`;
-  el.querySelector("#btn-back-vehicles").addEventListener("click",()=>navigateTo("vehicles"));
+  el.querySelector("#btn-back-vehicles")?.addEventListener("click",()=>navigateTo("vehicles"));
   el.querySelector("#btn-edit-vehicle")?.addEventListener("click",()=>openAddVehicleModal(v));
   el.querySelector("#btn-add-doc")?.addEventListener("click",()=>openAddDocModal(v));
   el.querySelector("#btn-add-service")?.addEventListener("click",()=>openAddServiceModal(v));
+  el.querySelector("#btn-chofer-cargo")?.addEventListener("click",()=>openEquipoModal(v.id));
   el.querySelector("#tab-docs")?.addEventListener("click",()=>{detailTab="docs";renderTabContent(v);});
   el.querySelector("#tab-services")?.addEventListener("click",()=>{detailTab="services";renderTabContent(v);});
   el.querySelector("#tab-insumos")?.addEventListener("click",()=>{detailTab="insumos";renderTabContent(v);});
-  if(!esOwnerFlota())detailTab="insumos";
+  el.querySelectorAll(".tab[data-chtab]").forEach(t=>t.addEventListener("click",()=>{detailTab=t.dataset.chtab;renderTabContent(v);}));
+  el.querySelector("#tab-chofer")?.addEventListener("click",()=>{detailTab="chofer";renderTabContent(v);});
+  chCablearBotones(el,v);
+  if(esChoferAsignado()){if(!["km","rep","pend","comb","nov","insumos"].includes(detailTab))detailTab="km";}
+  else if(!esOwnerFlota())detailTab="insumos";
   renderTabContent(v);
 }
 
@@ -1648,6 +1972,7 @@ function renderTabContent(v){
   const el=document.getElementById("tab-content");if(!el)return;
   document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
   document.getElementById(`tab-${detailTab}`)?.classList.add("active");
+  if(chRenderTab(v,el))return;
   if(detailTab==="insumos"){
     renderInsumosTab(v,el);
   }else if(detailTab==="docs"){
@@ -1658,7 +1983,7 @@ function renderTabContent(v){
     }));
   }else{
     if(v.services.length===0){el.innerHTML='<div class="empty"><div class="empty-icon">🔧</div><div class="empty-msg">Sin services</div><div class="empty-sub">Registrá el primero con el botón de arriba</div></div>';return;}
-    el.innerHTML=`<div class="timeline">${v.services.map(s=>`<div class="tl-item" data-service-id="${s.id}" style="cursor:pointer" title="Tocá para editar"><div class="tl-dot ${s.done?"done":"next"}">${s.done?"✓":"→"}</div><div class="tl-content"><div class="tl-top"><span class="tl-name">${sanitizeHTML(s.type)}</span><span class="tl-date">${s.done?sanitizeHTML(s.performedAt):`<span style="color:var(--gold);font-weight:700">Próximo</span>`}</span></div><div class="tl-details">${s.km?`<span>Km: <strong>${fmtNum(s.km)}</strong></span>`:""}${s.nextKm?`<span>Próximo: <strong>${fmtNum(s.nextKm)} km</strong></span>`:""}${s.workshop?`<span>Taller: <strong>${sanitizeHTML(s.workshop)}</strong></span>`:""}${s.cost>0?`<span>Costo: <strong style="color:var(--gold)">${fmtARS(s.cost)}</strong></span>`:""}</div></div><span style="font-size:14px;opacity:.5;align-self:center">✏️</span></div>`).join("")}</div>`;
+    el.innerHTML=`<div class="timeline">${v.services.map(s=>`<div class="tl-item" data-service-id="${s.id}" style="cursor:pointer" title="Tocá para editar"><div class="tl-dot ${s.done?"done":"next"}">${s.done?"✓":"→"}</div><div class="tl-content"><div class="tl-top"><span class="tl-name">${sanitizeHTML(s.type)}${s.origen==="chofer"?` <span style="font-size:11px;color:var(--blue);font-weight:600">👤 ${sanitizeHTML(String(s.cargadoPor||"chofer").split("@")[0])}</span>`:""}</span><span class="tl-date">${s.done?sanitizeHTML(s.performedAt):`<span style="color:var(--gold);font-weight:700">Próximo</span>`}</span></div><div class="tl-details">${s.km?`<span>Km: <strong>${fmtNum(s.km)}</strong></span>`:""}${s.nextKm?`<span>Próximo: <strong>${fmtNum(s.nextKm)} km</strong></span>`:""}${s.workshop?`<span>Taller: <strong>${sanitizeHTML(s.workshop)}</strong></span>`:""}${s.cost>0?`<span>Costo: <strong style="color:var(--gold)">${fmtARS(s.cost)}</strong></span>`:""}</div></div><span style="font-size:14px;opacity:.5;align-self:center">✏️</span></div>`).join("")}</div>`;
     el.querySelectorAll("[data-service-id]").forEach(item=>item.addEventListener("click",()=>{
       const svc=v.services.find(s=>s.id===item.dataset.serviceId);if(svc)openAddServiceModal(v,svc);
     }));
@@ -1777,6 +2102,7 @@ function renderAlerts(){
   const okAlerts=alerts.filter(a=>a.level==="ok");
   const docAlerts=alerts.filter(a=>a.categoria==="documentacion");
   const insumoAlerts=alerts.filter(a=>a.categoria==="insumos");
+  const choferAlerts=alerts.filter(a=>a.categoria==="chofer");
   const hayInsumos=esOwnerFlota()&&vehicles.some(v=>v.insumos&&v.insumos.length>0);
   function sectionHTML(title,color,items){
     if(!items.length)return"";
@@ -1799,7 +2125,7 @@ function renderAlerts(){
       <div class="summary-divider"></div>
       <div class="summary-stat"><div class="summary-stat-val" style="color:var(--warn)">${warning.length}</div><div class="summary-stat-lbl">Advertencias</div></div>
       ${userDoc?.features?.flotaHabilitada&&esOwnerFlota()?`<div class="summary-divider"></div>
-      <div class="summary-stat" id="summary-equipo" style="cursor:pointer"><div class="summary-stat-val" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="summary-stat-lbl">👥 Mi equipo</div></div>`:""}
+      <div class="summary-stat" id="summary-equipo" style="cursor:pointer"><div class="summary-stat-val" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="summary-stat-lbl">👥 Chofer general</div></div>`:""}
       <div style="margin-left:auto;align-self:center"><div style="font-size:12px;color:var(--muted)">Tocá una alerta para ver el vehículo</div></div>
     </div>
     ${alerts.length===0?'<div class="empty"><div class="empty-icon">🔔</div><div class="empty-msg">Sin alertas por ahora</div><div class="empty-sub">Cargá documentos con fecha de vencimiento para que aparezcan acá</div></div>':
@@ -1807,9 +2133,10 @@ function renderAlerts(){
     hayInsumos?`<div class="alerts-two-col fade" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px">
       ${categoriaBlock("📋","Documentación",docAlerts)}
       ${categoriaBlock("🩹","Insumos",insumoAlerts)}
-    </div>`:`<div class="fade" style="margin-top:20px">${categoriaBlock("📋","Documentación",docAlerts)}</div>`}`;
+    </div>`:`<div class="fade" style="margin-top:20px">${categoriaBlock("📋","Documentación",docAlerts)}</div>`}
+    ${esOwnerFlota()&&choferAlerts.length?`<div class="fade" style="margin-top:16px">${categoriaBlock("👤","Choferes",choferAlerts)}</div>`:""}`;
   el.querySelectorAll(".alert-row[data-vid]").forEach(row=>{row.addEventListener("click",()=>navigateTo("vehicle-detail",row.dataset.vid));});
-  el.querySelector("#summary-equipo")?.addEventListener("click",openEquipoModal);
+  el.querySelector("#summary-equipo")?.addEventListener("click",()=>openEquipoModal());
 }
 
 // ── MODALES ───────────────────────────────────────────────
@@ -1880,7 +2207,7 @@ function openAddServiceModal(v,existing=null){
     const date=wrap.querySelector("#f-date").value;const km=wrap.querySelector("#f-km").value;
     if(!date||!km){showToast("Fecha y kilometraje son obligatorios","error");return;}
     const btn=wrap.querySelector("#modal-save-btn");btn.disabled=true;btn.textContent="Guardando...";
-    const data={type:wrap.querySelector("#f-type").value,performedAt:date,km:parseInt(km)||0,nextKm:wrap.querySelector("#f-nextKm").value?parseInt(wrap.querySelector("#f-nextKm").value):null,workshop:wrap.querySelector("#f-workshop").value.trim(),cost:parseInt(wrap.querySelector("#f-cost").value)||0,done:true};
+    const data={type:wrap.querySelector("#f-type").value,performedAt:date,km:parseInt(km)||0,nextKm:wrap.querySelector("#f-nextKm").value?parseInt(wrap.querySelector("#f-nextKm").value):null,workshop:wrap.querySelector("#f-workshop").value.trim(),cost:parseInt(wrap.querySelector("#f-cost").value)||0,done:true};if(userDoc?.rolFlota==="chofer"){data.origen="chofer";data.cargadoPor=currentUser.email;}
     try{
       if(isEdit)await updateDoc(doc(db,"vehicles",v.id,"services",existing.id),data);
       else {
@@ -1888,7 +2215,7 @@ function openAddServiceModal(v,existing=null){
           idbAdd('vehicles_pendientes', Object.assign({}, data, {_tipo:'service', _vehicleId:v.id, fechaLocal:new Date().toISOString()})).then(()=>{actualizarBadge();closeModal();showToast('Service guardado offline');});
         } else {
           await addDoc(collection(db,"vehicles",v.id,"services"),Object.assign({},data,{createdAt:serverTimestamp()}));
-          closeModal(); showToast(isEdit ? "Service actualizado" : "Service registrado");
+          closeModal(); showToast(isEdit ? "Service actualizado" : "Service registrado"); refrescarSilencioso();
         }
       }
     }catch(e){showToast("Error al guardar","error");btn.disabled=false;btn.textContent=isEdit?"Guardar cambios":"Guardar service";}
@@ -2022,7 +2349,7 @@ async function _bkEscribir(ops) {
   for (let i = 0; i < ops.length; i += 25)
     await Promise.all(ops.slice(i, i + 25).map(function (o) { return o[2] ? setDoc(o[0], o[1], { merge: true }) : setDoc(o[0], o[1]); }));
 }
-function _bkCfg() { return { app: 'Rodix', ver: '1.9.1', ls: 'rodix-ultimo-backup', label: 'ultimoBackupFecha', sub: ['docs', 'services', 'insumos', 'revisiones'] }; }
+function _bkCfg() { return { app: 'Rodix', ver: '1.10.0', ls: 'rodix-ultimo-backup', label: 'ultimoBackupFecha', sub: ['docs', 'services', 'insumos', 'revisiones', 'kmLog', 'combustible', 'novedades', 'pendientes'] }; }
 function _bkMsg(m, t) { showToast(m, t === 'err' ? 'error' : 'ok'); }
 function _bkCtx() {
   if (!currentUser) return { ok: false, msg: 'Iniciá sesión primero' };
@@ -2104,93 +2431,159 @@ window.generarBackup = generarBackup; window.restaurarBackup = restaurarBackup;
 </script>
 
 <!--
-FIRESTORE SECURITY RULES — Firebase Console > Firestore > Reglas
-(v1.6 — modelo de equipo/flota: vehicles.uid representa al DUEÑO de
-la flota; usuarios.flotaId apunta a ese mismo uid; un chofer tiene
-rolFlota='chofer' y flotaId = uid del dueño)
+FIRESTORE SECURITY RULES — Firebase Console > Firestore > Reglas (v1.10.0)
 
+// RODIX v1.10 — Reglas de Firestore (choferes asignados a un auto)
+// Parte de las reglas v1.9.2 ya publicadas y SOLO AGREGA permisos nuevos. No borra ni modifica datos.
+// ORDEN DE PUBLICACIÓN: 1) primero la app Rodix v1.10  2) después pegar estas reglas en Firebase Console > Firestore > Reglas > Publicar.
+//   (si se invierte el orden no pasa nada grave: la función nueva simplemente no anda hasta publicar ambas cosas.)
+// Qué cambia respecto de v1.9.2:
+//   - Chofer asignado a UN auto (usuarios.vehiculoId): ve y carga solo ese auto. Chofer sin vehiculoId = chofer general, igual que antes.
+//   - El chofer asignado puede: actualizar el km de SU auto, y crear (no editar ni borrar) kilometraje, combustible, novedades, pendientes y reparaciones de SU auto.
+//   - Nuevas subcolecciones del vehículo: kmLog, combustible, novedades, pendientes.
+//   - Invitaciones: ya no se pueden LISTAR todas (solo las propias); se lee una sola por su id. Con vencimiento de 7 días para las nuevas.
+//   - Colección codigos: código corto de 6 dígitos para unirse como chofer (se lee por código exacto, no se puede listar).
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function miUsuario() {
-      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
-    }
-    function miFlotaId() {
-      return miUsuario().flotaId;
-    }
-    function esChofer() {
-      return miUsuario().rolFlota == 'chofer';
-    }
-    function esAdmin() {
-      return request.auth.token.email == 'rgaraventa@gmail.com';
-    }
+    function miUsuario()  { return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data; }
+    function miFlotaId()  { return miUsuario().flotaId; }
+    function esChofer()   { return miUsuario().rolFlota == 'chofer'; }
+    function esAdmin()    { return request.auth != null && request.auth.token.email == 'rgaraventa@gmail.com' && request.auth.token.email_verified == true; }
+
+    // v1.10: puede ver este auto (dueño y chofer general: toda la flota; chofer asignado: solo su auto)
+    function veAuto(vehicleId)   { return !esChofer() || miUsuario().get('vehiculoId', null) == null || miUsuario().vehiculoId == vehicleId; }
+    // v1.10: es el chofer asignado a ESTE auto
+    function esMiAuto(vehicleId) { return esChofer() && miUsuario().get('vehiculoId', null) == vehicleId; }
+    function autoDeMiFlota(vehicleId) { return get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId(); }
 
     match /vehicles/{vehicleId} {
-      allow read: if request.auth != null && (resource.data.uid == miFlotaId() || esAdmin());
+      allow read:   if request.auth != null && ((resource.data.uid == miFlotaId() && veAuto(vehicleId)) || esAdmin());
       allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && !esChofer();
-      allow update: if request.auth != null && resource.data.uid == miFlotaId() && !esChofer();
-      allow delete: if request.auth != null && (
-        (resource.data.uid == miFlotaId() && !esChofer()) || esAdmin()
+      allow update: if request.auth != null && resource.data.uid == miFlotaId() && (
+        !esChofer() ||
+        // el chofer asignado solo puede actualizar el kilometraje de SU auto (y nunca bajarlo)
+        (esMiAuto(vehicleId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['km','kmActualizadoEn','kmActualizadoPor'])
+          && request.resource.data.km is number
+          && request.resource.data.km >= resource.data.get('km', 0)
+          && request.resource.data.kmActualizadoPor == request.auth.token.email)
       );
+      allow delete: if request.auth != null && ((resource.data.uid == miFlotaId() && !esChofer()) || esAdmin());
 
       match /docs/{docId} {
-        allow read: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow write, delete: if request.auth != null && !esChofer() && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow write, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
       }
       match /services/{serviceId} {
-        allow read: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow write, delete: if request.auth != null && !esChofer() && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow write, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+        // el chofer asignado puede registrar una reparación de SU auto (marcada como suya); no puede editarla ni borrarla
+        allow create: if request.auth != null && esMiAuto(vehicleId) && autoDeMiFlota(vehicleId)
+          && request.resource.data.origen == 'chofer'
+          && request.resource.data.cargadoPor == request.auth.token.email;
       }
       match /insumos/{insumoId} {
-        allow read: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow update: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow create, delete: if request.auth != null && !esChofer() && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
+        allow read, update: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
       }
       match /revisiones/{revisionId} {
-        allow read: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow create: if request.auth != null && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
-        allow update, delete: if request.auth != null && !esChofer() && (
-          get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId() || esAdmin()
-        );
+        allow read, create: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+
+      // ---- v1.10: carga del chofer (solo crea; el dueño corrige o borra) ----
+      match /kmLog/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /combustible/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /novedades/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email && request.resource.data.estado == 'abierta'));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /pendientes/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email && request.resource.data.estado == 'pendiente'));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
       }
     }
 
     match /usuarios/{userId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null && request.auth.uid == userId;
+      // Cada uno lee SU documento; el dueño lee a sus choferes; el chofer lee al dueño; el admin lee todos.
+      allow read: if request.auth != null && (
+        request.auth.uid == userId || esAdmin() ||
+        resource.data.flotaId == request.auth.uid ||
+        miFlotaId() == userId
+      );
+      // Alta: solo como dueño de su propia flota, en demo y con el plan mínimo (no puede darse plan a sí mismo).
+      allow create: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.rolFlota == 'owner'
+        && request.resource.data.flotaId == request.auth.uid
+        && request.resource.data.status == 'demo'
+        && request.resource.data.banned == false
+        && request.resource.data.features.keys().hasOnly(['limiteVehiculos'])
+        && request.resource.data.features.limiteVehiculos == 1;
       allow update: if request.auth != null && (
         esAdmin() ||
-        (request.auth.uid == userId && request.resource.data.features == resource.data.features) ||
-        (resource.data.flotaId == request.auth.uid &&
-         request.resource.data.flotaId == userId &&
-         request.resource.data.rolFlota == 'owner')
+        // a) el usuario edita lo suyo, sin tocar plan/estado/demo/baneo/identidad ni la flota ni su auto asignado
+        (request.auth.uid == userId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['features','status','banned','demoStart','demoExpiry','uid','email','flotaId','rolFlota','vehiculoId'])) ||
+        // b) usuario antiguo sin flotaId: se la asigna a sí mismo como dueño
+        (request.auth.uid == userId && resource.data.get('flotaId', null) == null
+          && request.resource.data.flotaId == userId && request.resource.data.rolFlota == 'owner'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota'])) ||
+        // c) unirse como chofer: exige una invitación VÁLIDA, SIN USAR y NO VENCIDA de ese dueño; el auto asignado sale de la invitación
+        (request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota','inviteId','vehiculoId'])
+          && request.resource.data.rolFlota == 'chofer'
+          && request.resource.data.flotaId != request.auth.uid
+          && get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.usado == false
+          && get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.ownerUid == request.resource.data.flotaId
+          && request.resource.data.get('vehiculoId', null) == get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.get('vehiculoId', null)
+          && (get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.get('venceEn', null) == null
+              || request.time < get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.venceEn)) ||
+        // d) el dueño quita a un chofer de su flota (también le saca el auto asignado)
+        (resource.data.flotaId == request.auth.uid && request.resource.data.flotaId == userId
+          && request.resource.data.rolFlota == 'owner'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota','vehiculoId']))
       );
-      allow delete: if request.auth != null && esAdmin();
+      allow delete: if esAdmin();
     }
 
     match /invitaciones/{id} {
-      allow read: if true;
+      // v1.10: una invitación se lee por su id (el link la trae); NO se pueden listar las de otros.
+      allow get: if request.auth != null;
+      allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow create: if request.auth != null && request.resource.data.ownerUid == request.auth.uid && !esChofer() && request.resource.data.usado == false;
+      // solo se puede MARCAR como usada (una vez), por quien la usa
+      allow update: if request.auth != null && resource.data.usado == false
+        && request.resource.data.usado == true && request.resource.data.usadoUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usado','usadoPor','usadoUid']);
+    }
+
+    // v1.10: código corto (6 dígitos) que apunta a una invitación. Se lee por código exacto; no se puede listar.
+    match /codigos/{codigo} {
+      allow get: if request.auth != null;
+      allow list: if false;
       allow create: if request.auth != null && request.resource.data.ownerUid == request.auth.uid && !esChofer();
-      allow update: if request.auth != null;
+    }
+
+    // Registro de errores de la app: cualquiera escribe, solo el admin lee.
+    match /errores/{id} {
+      allow create: if true;
+      allow read: if esAdmin();
     }
   }
 }
