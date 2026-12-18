@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.10.2
+  RODIX — v1.10.3
+  v1.10.3 (18/12/2026): el cuadro «Choferes con acceso» muestra solo choferes (sin contar al dueño) y abre la lista completa: choferes de auto y generales, más invitaciones pendientes con auto, vencimiento y botón para reenviar. Sin cambios en reglas.
   v1.10.2 (18/12/2026): el chofer carga los kilómetros de cada día desde un casillero en la pantalla principal del auto (queda con fecha y hora, sin editar el auto); cartel al chofer y alerta al dueño si pasan 2 días sin cargar. Pide confirmar saltos de más de 1.000 km. Sin cambios en reglas.
   v1.10.1 (18/12/2026): botones del auto en grilla dentro del ancho del celular; pestañas con scroll propio. Solo diseño.
   RODIX — v1.10.0
@@ -871,6 +872,7 @@ let unsubVehicles=null,currentUser=null,detailTab="docs";
 let logoTapCount=0,logoTapTimer=null,pinBuffer="";
 let isRegister=false;
 let equipoMiembros=null;
+let equipoPendientes=0;
 let actChofer={};          // vehicleId -> {kmLog,combustible,novedades,pendientes}
 let choferesDeVehiculo={}; // vehicleId -> [emails]  (vista del dueño)
 let alertasChofer={};      // vehicleId -> {pend:[],nov:[]}  (vista del dueño)
@@ -882,7 +884,12 @@ async function refreshEquipoMiembros(){
   if(!userDoc?.features?.flotaHabilitada||!esOwnerFlota()){equipoMiembros=null;return;}
   try{
     const snap=await getDocs(query(collection(db,'usuarios'),where('flotaId','==',currentUser.uid),where('rolFlota','==','chofer')));
-    equipoMiembros=snap.size+1;
+    equipoMiembros=snap.size;
+    equipoPendientes=0;
+    try{
+      const si=await getDocs(query(collection(db,'invitaciones'),where('ownerUid','==',currentUser.uid)));
+      equipoPendientes=si.docs.filter(d=>{const i=d.data();const v=chFecha(i.venceEn);return i.usado===false&&(!v||v.getTime()>Date.now());}).length;
+    }catch(e){equipoPendientes=0;}
   }catch(e){equipoMiembros=null;}
   if(currentPage==="alerts"||currentPage==="dashboard")renderCurrentPage();
 }
@@ -1288,6 +1295,60 @@ document.getElementById("login-pass").addEventListener("keydown",e=>{if(e.key===
 document.getElementById("btn-logout").addEventListener("click",async()=>{if(unsubVehicles)unsubVehicles();await signOut(auth);});
 document.getElementById("btn-theme-sidebar").addEventListener("click",toggleTheme);
 document.getElementById("btn-equipo-sidebar").addEventListener("click",()=>openEquipoModal());
+
+// ── Lista completa del equipo (choferes de auto + generales + invitaciones pendientes) ──
+async function openEquipoLista(){
+  const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">👥 Choferes con acceso</span><div class="modal-close" id="eq-x">✕</div></div>
+    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Con acceso</div>
+    <div id="eq-lista">Cargando...</div>
+    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:18px 0 8px">Invitaciones pendientes (nadie las usó todavía)</div>
+    <div id="eq-pend">Cargando...</div>
+    <div style="font-size:12px;color:var(--muted);margin-top:14px">Para invitar a alguien nuevo: abrí el auto y tocá «👤 Chofer a cargo», o usá «👥 Chofer general (insumos)» en el menú.</div>
+    <div class="modal-footer"><button class="btn-cancel" id="eq-cerrar">Cerrar</button></div></div></div>`);
+  wrap.querySelector("#eq-x").addEventListener("click",closeModal);
+  wrap.querySelector("#eq-cerrar").addEventListener("click",closeModal);
+  wrap.querySelector(".modal-overlay").addEventListener("click",e=>{if(e.target===e.currentTarget)closeModal();});
+  const lista=wrap.querySelector("#eq-lista"),pend=wrap.querySelector("#eq-pend");
+  try{
+    const snap=await getDocs(query(collection(db,"usuarios"),where("flotaId","==",currentUser.uid),where("rolFlota","==","chofer")));
+    if(!snap.docs.length)lista.innerHTML='<div style="font-size:13px;color:var(--muted)">Todavía no hay choferes con acceso.</div>';
+    else{
+      lista.innerHTML=snap.docs.map(d=>{
+        const u=d.data(),auto=u.vehiculoId?vehicles.find(v=>v.id===u.vehiculoId):null;
+        const et=u.vehiculoId?(auto?`🚗 A cargo de ${sanitizeHTML(auto.brand)} ${sanitizeHTML(auto.model)} · ${sanitizeHTML(auto.plate)}`:"🚗 Chofer a cargo de un auto"):"👥 Chofer general (checklist de insumos)";
+        return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);gap:8px"><div style="min-width:0"><div style="font-size:13px;overflow:hidden;text-overflow:ellipsis">${sanitizeHTML(u.email||"")}</div><div style="font-size:11px;color:var(--muted)">${et}</div></div><button class="btn-sm" data-eq-quitar="${d.id}" style="color:var(--danger)">Quitar</button></div>`;
+      }).join("");
+      lista.querySelectorAll("[data-eq-quitar]").forEach(b=>b.addEventListener("click",async()=>{
+        if(!confirm("¿Quitar a esta persona del equipo? Deja de ver tu flota. Lo que ya cargó se conserva."))return;
+        try{
+          await updateDoc(doc(db,"usuarios",b.dataset.eqQuitar),{flotaId:b.dataset.eqQuitar,rolFlota:"owner",vehiculoId:null});
+          showToast("Persona removida del equipo");await refreshEquipoMiembros();chRefrescarOwner();openEquipoLista();
+        }catch(e){logError("catch",e);showToast("No se pudo quitar","error");}
+      }));
+    }
+  }catch(e){logError("catch",e);lista.innerHTML='<div style="font-size:13px;color:var(--muted)">No se pudo cargar el equipo.</div>';}
+  try{
+    const si=await getDocs(query(collection(db,"invitaciones"),where("ownerUid","==",currentUser.uid)));
+    const abiertas=si.docs.filter(d=>d.data().usado===false).sort((a,b)=>(chFecha(b.data().createdAt)||0)-(chFecha(a.data().createdAt)||0));
+    if(!abiertas.length)pend.innerHTML='<div style="font-size:13px;color:var(--muted)">No hay invitaciones pendientes.</div>';
+    else{
+      pend.innerHTML=abiertas.map(d=>{
+        const i=d.data(),v=chFecha(i.venceEn),dias=v?Math.ceil((v.getTime()-Date.now())/86400000):null,vencida=v&&v.getTime()<=Date.now();
+        const que=i.vehiculoId?`🚗 ${sanitizeHTML(i.vehiculoNombre||"Auto")}`:"👥 Chofer general";
+        const cuando=vencida?'<span style="color:var(--danger);font-weight:600">Vencida</span>':(dias!==null?`Vence en ${dias} día${dias>1?"s":""}`:"Sin vencimiento");
+        return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);gap:8px"><div style="min-width:0"><div style="font-size:13px">${que}${i.codigo?` · código <strong>${sanitizeHTML(String(i.codigo))}</strong>`:""}</div><div style="font-size:11px;color:var(--muted)">${cuando}</div></div>${vencida?"":`<button class="btn-sm gold" data-eq-reenviar="${d.id}">💬 Reenviar</button>`}</div>`;
+      }).join("");
+      pend.querySelectorAll("[data-eq-reenviar]").forEach(b=>b.addEventListener("click",()=>{
+        const d=abiertas.find(x=>x.id===b.dataset.eqReenviar);if(!d)return;const i=d.data();
+        const link=`${window.location.origin}${window.location.pathname}?invite=${d.id}`;
+        const texto=i.vehiculoId
+          ?`Hola! Te invito como chofer a cargo de ${i.vehiculoNombre||"un auto"} en Rodix.\n1) Abrí este link desde Chrome: ${link}\n2) Entrá con tu correo de Google.\n3) Si la app te pide un código, escribí: ${i.codigo||""}\nLa invitación vence en 7 días.`
+          :`Te invito a unirte al equipo de Rodix para gestionar la flota de vehículos. Entrá a este link para sumarte: ${link}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
+      }));
+    }
+  }catch(e){logError("catch",e);pend.innerHTML='<div style="font-size:13px;color:var(--muted)">No se pudieron cargar las invitaciones.</div>';}
+}
 
 async function openEquipoModal(arg){
   const vid=(typeof arg==="string")?arg:null;
@@ -1907,7 +1968,7 @@ function renderDashboard(){
     <div class="kpi-grid fade">
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">🚗</span><span class="kpi-badge info">Flota</span></div><div class="kpi-value">${vehicles.length}</div><div class="kpi-label">Vehículos totales</div></div>
       ${userDoc?.features?.flotaHabilitada&&esOwnerFlota()?
-        `<div class="kpi-card" id="kpi-equipo" style="cursor:pointer"><div class="kpi-top"><span class="kpi-icon">👥</span><span class="kpi-badge info">Equipo</span></div><div class="kpi-value" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="kpi-label">Con acceso</div></div>`
+        `<div class="kpi-card" id="kpi-equipo" style="cursor:pointer"><div class="kpi-top"><span class="kpi-icon">👥</span><span class="kpi-badge info">Equipo</span></div><div class="kpi-value" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="kpi-label">Choferes con acceso</div>${equipoPendientes?`<div style="font-size:11px;color:var(--muted);margin-top:2px">+${equipoPendientes} ${equipoPendientes>1?"invitaciones pendientes":"invitación pendiente"}</div>`:""}</div>`
         :`<div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">✅</span><span class="kpi-badge ok">Al día</span></div><div class="kpi-value" style="color:var(--green)">${vehicles.filter(v=>v.status==="ok").length}</div><div class="kpi-label">Sin vencimientos</div></div>`}
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">⚠️</span><span class="kpi-badge warn">Atención</span></div><div class="kpi-value" style="color:var(--warn)">${vehicles.filter(v=>v.status==="warn").length}</div><div class="kpi-label">Próximos a vencer</div></div>
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">🚨</span><span class="kpi-badge bad">Crítico</span></div><div class="kpi-value" style="color:var(--danger)">${vehicles.filter(v=>v.status==="bad").length}</div><div class="kpi-label">Requieren acción</div></div>
@@ -1931,7 +1992,7 @@ function renderDashboard(){
   el.querySelector("#btn-unirse-codigo")?.addEventListener("click",abrirUnirseConCodigo);
   el.querySelector("#dash-ver-flota")?.addEventListener("click",()=>navigateTo("vehicles"));
   el.querySelector("#dash-ver-alertas")?.addEventListener("click",()=>navigateTo("alerts"));
-  el.querySelector("#kpi-equipo")?.addEventListener("click",()=>openEquipoModal());
+  el.querySelector("#kpi-equipo")?.addEventListener("click",()=>openEquipoLista());
   el.querySelectorAll(".vehicle-card[data-vid]").forEach(card=>{card.addEventListener("click",()=>navigateTo("vehicle-detail",card.dataset.vid));});
   el.querySelectorAll(".alert-row[data-vid]").forEach(row=>{row.addEventListener("click",()=>navigateTo("vehicle-detail",row.dataset.vid));});
 }
@@ -2173,7 +2234,7 @@ function renderAlerts(){
       <div class="summary-divider"></div>
       <div class="summary-stat"><div class="summary-stat-val" style="color:var(--warn)">${warning.length}</div><div class="summary-stat-lbl">Advertencias</div></div>
       ${userDoc?.features?.flotaHabilitada&&esOwnerFlota()?`<div class="summary-divider"></div>
-      <div class="summary-stat" id="summary-equipo" style="cursor:pointer"><div class="summary-stat-val" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="summary-stat-lbl">👥 Chofer general</div></div>`:""}
+      <div class="summary-stat" id="summary-equipo" style="cursor:pointer"><div class="summary-stat-val" style="color:var(--blue)">${equipoMiembros??"—"}</div><div class="summary-stat-lbl">👥 Choferes${equipoPendientes?` · ${equipoPendientes} inv.`:""}</div></div>`:""}
       <div style="margin-left:auto;align-self:center"><div style="font-size:12px;color:var(--muted)">Tocá una alerta para ver el vehículo</div></div>
     </div>
     ${alerts.length===0?'<div class="empty"><div class="empty-icon">🔔</div><div class="empty-msg">Sin alertas por ahora</div><div class="empty-sub">Cargá documentos con fecha de vencimiento para que aparezcan acá</div></div>':
@@ -2184,7 +2245,7 @@ function renderAlerts(){
     </div>`:`<div class="fade" style="margin-top:20px">${categoriaBlock("📋","Documentación",docAlerts)}</div>`}
     ${esOwnerFlota()&&choferAlerts.length?`<div class="fade" style="margin-top:16px">${categoriaBlock("👤","Choferes",choferAlerts)}</div>`:""}`;
   el.querySelectorAll(".alert-row[data-vid]").forEach(row=>{row.addEventListener("click",()=>navigateTo("vehicle-detail",row.dataset.vid));});
-  el.querySelector("#summary-equipo")?.addEventListener("click",()=>openEquipoModal());
+  el.querySelector("#summary-equipo")?.addEventListener("click",()=>openEquipoLista());
 }
 
 // ── MODALES ───────────────────────────────────────────────
