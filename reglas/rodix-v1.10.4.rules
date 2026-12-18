@@ -1,0 +1,159 @@
+// RODIX v1.10.4 — Reglas de Firestore (choferes asignados a un auto + cancelar invitaciones)
+// v1.10.4 solo SUMA 2 líneas «allow delete» (invitaciones y codigos propios). Todo lo demás es igual a v1.10.
+// Parte de las reglas v1.9.2 ya publicadas y SOLO AGREGA permisos nuevos. No borra ni modifica datos.
+// ORDEN DE PUBLICACIÓN: 1) primero la app Rodix v1.10  2) después pegar estas reglas en Firebase Console > Firestore > Reglas > Publicar.
+//   (si se invierte el orden no pasa nada grave: la función nueva simplemente no anda hasta publicar ambas cosas.)
+// Qué cambia respecto de v1.9.2:
+//   - Chofer asignado a UN auto (usuarios.vehiculoId): ve y carga solo ese auto. Chofer sin vehiculoId = chofer general, igual que antes.
+//   - El chofer asignado puede: actualizar el km de SU auto, y crear (no editar ni borrar) kilometraje, combustible, novedades, pendientes y reparaciones de SU auto.
+//   - Nuevas subcolecciones del vehículo: kmLog, combustible, novedades, pendientes.
+//   - Invitaciones: ya no se pueden LISTAR todas (solo las propias); se lee una sola por su id. Con vencimiento de 7 días para las nuevas.
+//   - Colección codigos: código corto de 6 dígitos para unirse como chofer (se lee por código exacto, no se puede listar).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function miUsuario()  { return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data; }
+    function miFlotaId()  { return miUsuario().flotaId; }
+    function esChofer()   { return miUsuario().rolFlota == 'chofer'; }
+    function esAdmin()    { return request.auth != null && request.auth.token.email == 'rgaraventa@gmail.com' && request.auth.token.email_verified == true; }
+
+    // v1.10: puede ver este auto (dueño y chofer general: toda la flota; chofer asignado: solo su auto)
+    function veAuto(vehicleId)   { return !esChofer() || miUsuario().get('vehiculoId', null) == null || miUsuario().vehiculoId == vehicleId; }
+    // v1.10: es el chofer asignado a ESTE auto
+    function esMiAuto(vehicleId) { return esChofer() && miUsuario().get('vehiculoId', null) == vehicleId; }
+    function autoDeMiFlota(vehicleId) { return get(/databases/$(database)/documents/vehicles/$(vehicleId)).data.uid == miFlotaId(); }
+
+    match /vehicles/{vehicleId} {
+      allow read:   if request.auth != null && ((resource.data.uid == miFlotaId() && veAuto(vehicleId)) || esAdmin());
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && !esChofer();
+      allow update: if request.auth != null && resource.data.uid == miFlotaId() && (
+        !esChofer() ||
+        // el chofer asignado solo puede actualizar el kilometraje de SU auto (y nunca bajarlo)
+        (esMiAuto(vehicleId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['km','kmActualizadoEn','kmActualizadoPor'])
+          && request.resource.data.km is number
+          && request.resource.data.km >= resource.data.get('km', 0)
+          && request.resource.data.kmActualizadoPor == request.auth.token.email)
+      );
+      allow delete: if request.auth != null && ((resource.data.uid == miFlotaId() && !esChofer()) || esAdmin());
+
+      match /docs/{docId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow write, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /services/{serviceId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow write, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+        // el chofer asignado puede registrar una reparación de SU auto (marcada como suya); no puede editarla ni borrarla
+        allow create: if request.auth != null && esMiAuto(vehicleId) && autoDeMiFlota(vehicleId)
+          && request.resource.data.origen == 'chofer'
+          && request.resource.data.cargadoPor == request.auth.token.email;
+      }
+      match /insumos/{insumoId} {
+        allow read, update: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /revisiones/{revisionId} {
+        allow read, create: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+
+      // ---- v1.10: carga del chofer (solo crea; el dueño corrige o borra) ----
+      match /kmLog/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /combustible/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /novedades/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email && request.resource.data.estado == 'abierta'));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+      match /pendientes/{regId} {
+        allow read: if request.auth != null && ((autoDeMiFlota(vehicleId) && veAuto(vehicleId)) || esAdmin());
+        allow create: if request.auth != null && autoDeMiFlota(vehicleId)
+          && (!esChofer() || (esMiAuto(vehicleId) && request.resource.data.por == request.auth.token.email && request.resource.data.estado == 'pendiente'));
+        allow update, delete: if request.auth != null && !esChofer() && (autoDeMiFlota(vehicleId) || esAdmin());
+      }
+    }
+
+    match /usuarios/{userId} {
+      // Cada uno lee SU documento; el dueño lee a sus choferes; el chofer lee al dueño; el admin lee todos.
+      allow read: if request.auth != null && (
+        request.auth.uid == userId || esAdmin() ||
+        resource.data.flotaId == request.auth.uid ||
+        miFlotaId() == userId
+      );
+      // Alta: solo como dueño de su propia flota, en demo y con el plan mínimo (no puede darse plan a sí mismo).
+      allow create: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.rolFlota == 'owner'
+        && request.resource.data.flotaId == request.auth.uid
+        && request.resource.data.status == 'demo'
+        && request.resource.data.banned == false
+        && request.resource.data.features.keys().hasOnly(['limiteVehiculos'])
+        && request.resource.data.features.limiteVehiculos == 1;
+      allow update: if request.auth != null && (
+        esAdmin() ||
+        // a) el usuario edita lo suyo, sin tocar plan/estado/demo/baneo/identidad ni la flota ni su auto asignado
+        (request.auth.uid == userId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['features','status','banned','demoStart','demoExpiry','uid','email','flotaId','rolFlota','vehiculoId'])) ||
+        // b) usuario antiguo sin flotaId: se la asigna a sí mismo como dueño
+        (request.auth.uid == userId && resource.data.get('flotaId', null) == null
+          && request.resource.data.flotaId == userId && request.resource.data.rolFlota == 'owner'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota'])) ||
+        // c) unirse como chofer: exige una invitación VÁLIDA, SIN USAR y NO VENCIDA de ese dueño; el auto asignado sale de la invitación
+        (request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota','inviteId','vehiculoId'])
+          && request.resource.data.rolFlota == 'chofer'
+          && request.resource.data.flotaId != request.auth.uid
+          && get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.usado == false
+          && get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.ownerUid == request.resource.data.flotaId
+          && request.resource.data.get('vehiculoId', null) == get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.get('vehiculoId', null)
+          && (get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.get('venceEn', null) == null
+              || request.time < get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteId)).data.venceEn)) ||
+        // d) el dueño quita a un chofer de su flota (también le saca el auto asignado)
+        (resource.data.flotaId == request.auth.uid && request.resource.data.flotaId == userId
+          && request.resource.data.rolFlota == 'owner'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['flotaId','rolFlota','vehiculoId']))
+      );
+      allow delete: if esAdmin();
+    }
+
+    match /invitaciones/{id} {
+      // v1.10: una invitación se lee por su id (el link la trae); NO se pueden listar las de otros.
+      allow get: if request.auth != null;
+      allow list: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow create: if request.auth != null && request.resource.data.ownerUid == request.auth.uid && !esChofer() && request.resource.data.usado == false;
+      // v1.10.4: el dueño puede cancelar (borrar) SUS invitaciones. No toca datos de vehículos ni usuarios.
+      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      // solo se puede MARCAR como usada (una vez), por quien la usa
+      allow update: if request.auth != null && resource.data.usado == false
+        && request.resource.data.usado == true && request.resource.data.usadoUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usado','usadoPor','usadoUid']);
+    }
+
+    // v1.10: código corto (6 dígitos) que apunta a una invitación. Se lee por código exacto; no se puede listar.
+    match /codigos/{codigo} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null && request.resource.data.ownerUid == request.auth.uid && !esChofer();
+      // v1.10.4: el dueño puede borrar el código de SU invitación cancelada.
+      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Registro de errores de la app: cualquiera escribe, solo el admin lee.
+    match /errores/{id} {
+      allow create: if true;
+      allow read: if esAdmin();
+    }
+  }
+}

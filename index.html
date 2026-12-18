@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.10.3
+  RODIX — v1.10.4
+  v1.10.4 (18/12/2026): en «Choferes con acceso» cada invitación pendiente tiene una ✕ para cancelarla (con confirmación) y un botón «Limpiar vencidas». Requiere reglas v1.10.4 (solo suman permiso de borrar invitaciones y códigos propios).
   v1.10.3 (18/12/2026): el cuadro «Choferes con acceso» muestra solo choferes (sin contar al dueño) y abre la lista completa: choferes de auto y generales, más invitaciones pendientes con auto, vencimiento y botón para reenviar. Sin cambios en reglas.
   v1.10.2 (18/12/2026): el chofer carga los kilómetros de cada día desde un casillero en la pantalla principal del auto (queda con fecha y hora, sin editar el auto); cartel al chofer y alerta al dueño si pasan 2 días sin cargar. Pide confirmar saltos de más de 1.000 km. Sin cambios en reglas.
   v1.10.1 (18/12/2026): botones del auto en grilla dentro del ancho del celular; pestañas con scroll propio. Solo diseño.
@@ -1298,6 +1299,7 @@ document.getElementById("btn-equipo-sidebar").addEventListener("click",()=>openE
 
 // ── Lista completa del equipo (choferes de auto + generales + invitaciones pendientes) ──
 async function openEquipoLista(){
+  closeModal();
   const wrap=openModal(`<div class="modal-overlay"><div class="modal"><div class="modal-header"><span class="modal-title">👥 Choferes con acceso</span><div class="modal-close" id="eq-x">✕</div></div>
     <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Con acceso</div>
     <div id="eq-lista">Cargando...</div>
@@ -1336,7 +1338,7 @@ async function openEquipoLista(){
         const i=d.data(),v=chFecha(i.venceEn),dias=v?Math.ceil((v.getTime()-Date.now())/86400000):null,vencida=v&&v.getTime()<=Date.now();
         const que=i.vehiculoId?`🚗 ${sanitizeHTML(i.vehiculoNombre||"Auto")}`:"👥 Chofer general";
         const cuando=vencida?'<span style="color:var(--danger);font-weight:600">Vencida</span>':(dias!==null?`Vence en ${dias} día${dias>1?"s":""}`:"Sin vencimiento");
-        return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);gap:8px"><div style="min-width:0"><div style="font-size:13px">${que}${i.codigo?` · código <strong>${sanitizeHTML(String(i.codigo))}</strong>`:""}</div><div style="font-size:11px;color:var(--muted)">${cuando}</div></div>${vencida?"":`<button class="btn-sm gold" data-eq-reenviar="${d.id}">💬 Reenviar</button>`}</div>`;
+        return`<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);gap:8px"><div style="min-width:0"><div style="font-size:13px">${que}${i.codigo?` · código <strong>${sanitizeHTML(String(i.codigo))}</strong>`:""}</div><div style="font-size:11px;color:var(--muted)">${cuando}</div></div><div style="display:flex;gap:6px;flex-shrink:0">${vencida?"":`<button class="btn-sm gold" data-eq-reenviar="${d.id}">💬 Reenviar</button>`}<button class="btn-sm" data-eq-cancelar="${d.id}" title="Cancelar invitación" aria-label="Cancelar invitación" style="color:var(--danger);min-width:36px;justify-content:center">✕</button></div></div>`;
       }).join("");
       pend.querySelectorAll("[data-eq-reenviar]").forEach(b=>b.addEventListener("click",()=>{
         const d=abiertas.find(x=>x.id===b.dataset.eqReenviar);if(!d)return;const i=d.data();
@@ -1346,6 +1348,31 @@ async function openEquipoLista(){
           :`Te invito a unirte al equipo de Rodix para gestionar la flota de vehículos. Entrá a este link para sumarte: ${link}`;
         window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
       }));
+      const borrar=async d=>{
+        const i=d.data();
+        if(i.codigo)await deleteDoc(doc(db,"codigos",String(i.codigo)));
+        await deleteDoc(doc(db,"invitaciones",d.id));
+      };
+      const falloBorrar=e=>{logError("catch",e);showToast(e&&e.code==="permission-denied"?"Falta publicar las reglas nuevas de Rodix (v1.10.4)":"No se pudo cancelar","error");};
+      pend.querySelectorAll("[data-eq-cancelar]").forEach(b=>b.addEventListener("click",async()=>{
+        const d=abiertas.find(x=>x.id===b.dataset.eqCancelar);if(!d)return;
+        if(!confirm("¿Cancelar esta invitación? El link y el código dejan de funcionar. No se borra ningún dato."))return;
+        b.disabled=true;
+        try{await borrar(d);showToast("Invitación cancelada");await refreshEquipoMiembros();openEquipoLista();}
+        catch(e){falloBorrar(e);b.disabled=false;}
+      }));
+      const vencidas=abiertas.filter(d=>{const v=chFecha(d.data().venceEn);return v&&v.getTime()<=Date.now();});
+      if(vencidas.length){
+        const bl=document.createElement("button");bl.className="btn-sm";bl.style.cssText="width:100%;justify-content:center;margin-top:10px;color:var(--danger)";
+        bl.textContent="🧹 Limpiar "+vencidas.length+" vencida"+(vencidas.length>1?"s":"");
+        bl.addEventListener("click",async()=>{
+          if(!confirm("¿Borrar "+vencidas.length+" invitación"+(vencidas.length>1?"es vencidas":" vencida")+"? Ya no sirven. No se borra ningún dato."))return;
+          bl.disabled=true;
+          try{for(const d of vencidas)await borrar(d);showToast("Listo, lista limpia");await refreshEquipoMiembros();openEquipoLista();}
+          catch(e){falloBorrar(e);bl.disabled=false;}
+        });
+        pend.appendChild(bl);
+      }
     }
   }catch(e){logError("catch",e);pend.innerHTML='<div style="font-size:13px;color:var(--muted)">No se pudieron cargar las invitaciones.</div>';}
 }
