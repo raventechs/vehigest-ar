@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.10.1 (18/12/2026): botones del auto en cuadrícula que entra en pantalla del celular; pestañas con scroll propio. Solo diseño.
+  RODIX — v1.10.2
+  v1.10.2 (18/12/2026): el chofer carga los kilómetros de cada día desde un casillero en la pantalla principal del auto (queda con fecha y hora, sin editar el auto); cartel al chofer y alerta al dueño si pasan 2 días sin cargar. Pide confirmar saltos de más de 1.000 km. Sin cambios en reglas.
+  v1.10.1 (18/12/2026): botones del auto en grilla dentro del ancho del celular; pestañas con scroll propio. Solo diseño.
   RODIX — v1.10.0
   v1.10.0 (18/12/2026): CHOFER ASIGNADO A UN AUTO. El dueño invita a un chofer a un auto puntual (link de WhatsApp + código de 6 dígitos de respaldo). El chofer ve solo ese auto y carga kilometraje, reparaciones, combustible, novedades y reparaciones pendientes; el dueño ve todo en la pestaña «Chofer» y en Alertas. Solo agrega: los choferes y datos que ya existen no cambian. Reglas nuevas en el comentario del final.
   v1.9.7 (29/11/2026): MUESTRARIO EN VIVO: muestrario.html muestra arriba al dueño de la flota y abajo al chofer; lo que marca el chofer en el checklist le llega al dueño al instante. Solo con ?muestra=1; sin eso no cambia nada. Sin cambios en reglas.
@@ -1018,8 +1020,12 @@ function buildAlerts(vehicles){
   });
   if(esOwnerFlota()){
     vehicles.forEach(v=>{
-      const a=alertasChofer[v.id];if(!a)return;
+      const a=alertasChofer[v.id]||{pend:[],nov:[]};
       const base={vehicleId:v.id,vehicle:sanitizeHTML(`${v.brand} ${v.model}`),plate:sanitizeHTML(v.plate),categoria:"chofer",daysLeft:0};
+      if((choferesDeVehiculo[v.id]||[]).length){
+        const dk=chDiasSinKm(v);
+        if(dk!==null&&dk>=2)alerts.push(Object.assign({id:`${v.id}-ch-km`,type:"Kilómetros sin cargar",level:dk>=4?"critical":"warning",icon:"📍",msg:`El chofer lleva ${dk} días sin cargar los kilómetros (último: ${fmtNum(v.km)} km)`},base));
+      }
       if(a.pend.length){
         const urg=a.pend.some(p=>p.urgencia==="urgente");
         alerts.push(Object.assign({id:`${v.id}-ch-pend`,type:"Reparaciones pendientes",level:urg?"critical":"warning",icon:"🛠️",msg:`${a.pend.length} pendiente${a.pend.length>1?"s":""}: ${a.pend.slice(0,3).map(p=>sanitizeHTML(String(p.texto||"").slice(0,40))).join(" · ")}`},base));
@@ -1394,7 +1400,7 @@ async function chRefrescarOwner(){
     const us=await getDocs(query(collection(db,"usuarios"),where("flotaId","==",currentUser.uid),where("rolFlota","==","chofer")));
     const mapa={};
     us.docs.forEach(d=>{const u=d.data();if(u.vehiculoId)(mapa[u.vehiculoId]=mapa[u.vehiculoId]||[]).push(u.email);});
-    choferesDeVehiculo=mapa;
+    const choferesDeVehiculoPrev=JSON.stringify(choferesDeVehiculo);choferesDeVehiculo=mapa;
     const nuevo={};
     await Promise.all(Object.keys(mapa).map(async vid=>{
       try{
@@ -1405,8 +1411,8 @@ async function chRefrescarOwner(){
         nuevo[vid]={pend:p.docs.map(d=>d.data()),nov:n.docs.map(d=>d.data())};
       }catch(e){logError("catch",e);}
     }));
-    const antes=JSON.stringify(alertasChofer);alertasChofer=nuevo;
-    if(JSON.stringify(nuevo)!==antes){updateAlertBadge();if(currentPage==="alerts"||currentPage==="dashboard")renderCurrentPage();}
+    const antes=choferesDeVehiculoPrev+JSON.stringify(alertasChofer);alertasChofer=nuevo;
+    if(JSON.stringify(mapa)+JSON.stringify(nuevo)!==antes){updateAlertBadge();if(currentPage==="alerts"||currentPage==="dashboard")renderCurrentPage();}
   }catch(e){logError("catch",e);}
   chRefrescando=false;
 }
@@ -1482,18 +1488,45 @@ async function chRefrescarVista(v){
 }
 function chBase(extra){return Object.assign({fecha:chHoy(),por:currentUser.email,uid:currentUser.uid,createdAt:serverTimestamp()},extra);}
 
+// ── Carga de kilómetros (la usan la tarjeta de la pantalla principal y el botón «Cargar km») ──
+async function chGuardarKm(v,crudo){
+  const n=parseInt(String(crudo).replace(/\D/g,""),10);
+  if(!n||n<=0)throw new Error("Escribí el kilometraje que marca el tablero");
+  const ultimo=v.km||0;
+  if(n<ultimo)throw new Error("No puede ser menor al último cargado ("+fmtNum(ultimo)+" km). Si hay un error, avisale al dueño.");
+  if(ultimo>0&&n-ultimo>1000&&!confirm("Son "+fmtNum(n-ultimo)+" km más que la última carga ("+fmtNum(ultimo)+" km). ¿Es correcto "+fmtNum(n)+" km?"))throw new Error("Revisá el número y volvé a cargarlo");
+  chExigirOnline();
+  await addDoc(collection(db,"vehicles",v.id,"kmLog"),chBase({km:n}));
+  await updateDoc(doc(db,"vehicles",v.id),{km:n,kmActualizadoEn:serverTimestamp(),kmActualizadoPor:currentUser.email});
+  v.km=n;v.kmActualizadoEn=Timestamp.fromDate(new Date());v.kmActualizadoPor=currentUser.email;
+  showToast("Kilometraje cargado: "+fmtNum(n)+" km");
+  await chRefrescarVista(v);
+  if(currentPage==="vehicle-detail")renderCurrentPage();
+}
+function chDiasSinKm(v){const f=chFecha(v.kmActualizadoEn);return f?Math.floor((Date.now()-f.getTime())/86400000):null;}
+function chKmCardHTML(v){
+  const f=chFecha(v.kmActualizadoEn),dias=chDiasSinKm(v);
+  const hoy=f&&f.toDateString()===new Date().toDateString();
+  const cuando=!f?"todavía no se cargó ninguna vez":hoy?"hoy "+f.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"}):chFmt(f);
+  const aviso=dias!==null&&dias>=2?`<div style="background:var(--warn-bg);color:var(--warn);border-radius:var(--radius-sm);padding:8px 10px;font-size:13px;font-weight:600;margin-bottom:10px">⏰ Hace ${dias} días que no cargás los kilómetros</div>`:"";
+  return`<div class="card fade" id="ch-km-card" style="padding:16px 18px;margin-bottom:16px">
+    <div style="font-size:13px;color:var(--muted);margin-bottom:2px">📍 Kilómetros del auto</div>
+    <div style="font-size:30px;font-weight:800;line-height:1.1">${fmtNum(v.km)} km</div>
+    <div style="font-size:12px;color:var(--muted);margin:2px 0 12px">Última carga: ${cuando}</div>
+    ${aviso}
+    <div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap">
+      <input id="ch-km-input" type="number" inputmode="numeric" min="0" placeholder="Km que marca hoy el tablero" style="flex:1 1 150px;min-width:0;padding:12px;font-size:16px;border:1.5px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text)"/>
+      <button class="btn-sm gold" id="ch-km-go" style="flex:1 1 140px;min-height:48px;justify-content:center;font-size:15px">✅ Cargar km de hoy</button>
+    </div>
+  </div>`;
+}
+
 // ── Acciones del chofer (y del dueño, si quiere cargar algo) ──
 function chAccion(a,v){
   if(a==="rep"){openAddServiceModal(v);return;}
   if(a==="km"){
     chForm("📍 Cargar kilometraje",[{id:"km",l:`Kilometraje actual del auto (último: ${fmtNum(v.km)} km)`,tipo:"number",modo:"numeric",ph:String(v.km||"")}],async vals=>{
-      const n=parseInt(vals.km,10);
-      if(!n||n<=0)throw new Error("Escribí el kilometraje que marca el tablero");
-      if(n<(v.km||0))throw new Error("No puede ser menor al último cargado ("+fmtNum(v.km)+" km). Si hay un error, avisale al dueño.");
-      chExigirOnline();
-      await addDoc(collection(db,"vehicles",v.id,"kmLog"),chBase({km:n}));
-      await updateDoc(doc(db,"vehicles",v.id),{km:n,kmActualizadoEn:serverTimestamp(),kmActualizadoPor:currentUser.email});
-      showToast("Kilometraje cargado");await chRefrescarVista(v);
+      await chGuardarKm(v,vals.km);
     },"Guardar km");
   }else if(a==="comb"){
     chForm("⛽ Cargar combustible",[
@@ -1536,6 +1569,13 @@ function chTabsChoferHTML(){
   return t.map(x=>`<div class="tab${detailTab===x[0]?" active":""}" id="tab-${x[0]}" data-chtab="${x[0]}">${x[1]}</div>`).join("");
 }
 function chCablearBotones(el,v){
+  const go=el.querySelector("#ch-km-go");
+  if(go&&!go.dataset.chok){go.dataset.chok="1";go.addEventListener("click",async()=>{
+    const inp=el.querySelector("#ch-km-input"),t=go.textContent;
+    go.disabled=true;go.textContent="Guardando...";
+    try{await chGuardarKm(v,inp.value);}
+    catch(e){logError("catch",e);showToast(chErrorAmigable(e),"error");go.disabled=false;go.textContent=t;}
+  });}
   el.querySelectorAll("[data-ch-accion]").forEach(b=>{if(b.dataset.chok)return;b.dataset.chok="1";b.addEventListener("click",()=>chAccion(b.dataset.chAccion,v));});
 }
 
@@ -1929,6 +1969,7 @@ function renderVehicleDetail(){
   const totalCost=v.services.filter(s=>s.done).reduce((a,s)=>a+(s.cost||0),0);
   el.innerHTML=`
     ${esChoferAsignado()?"":'<div style="margin-bottom:16px" class="fade"><button class="btn-sm" id="btn-back-vehicles">← Volver</button></div>'}
+    ${esChoferAsignado()?chKmCardHTML(v):""}
     <div class="detail-header fade">
       <span class="detail-img">${vehicleIconSVG(v.color,48)}</span>
       <div class="detail-info">
