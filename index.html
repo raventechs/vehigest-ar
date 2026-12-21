@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.10.4
+  RODIX — v1.10.5
+  v1.10.5 (21/12/2026): en el resumen del dueño, tarjeta «🕒 Actividad reciente de choferes»: últimas cargas (km, combustible, novedades, pendientes, reparaciones, insumos y revisión) con quién, auto y cuándo; ✕ para ocultar cada una y «Ocultar todas» (solo en este equipo). Solo lee datos; no cambia las reglas.
   v1.10.4 (18/12/2026): en «Choferes con acceso» cada invitación pendiente tiene una ✕ para cancelarla (con confirmación) y un botón «Limpiar vencidas». Requiere reglas v1.10.4 (solo suman permiso de borrar invitaciones y códigos propios).
   v1.10.3 (18/12/2026): el cuadro «Choferes con acceso» muestra solo choferes (sin contar al dueño) y abre la lista completa: choferes de auto y generales, más invitaciones pendientes con auto, vencimiento y botón para reenviar. Sin cambios en reglas.
   v1.10.2 (18/12/2026): el chofer carga los kilómetros de cada día desde un casillero en la pantalla principal del auto (queda con fecha y hora, sin editar el auto); cartel al chofer y alerta al dueño si pasan 2 días sin cargar. Pide confirmar saltos de más de 1.000 km. Sin cambios en reglas.
@@ -801,7 +802,7 @@ var __rtPWA = (function() {
 <script type="module">
 import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import{getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,onAuthStateChanged,signOut,GoogleAuthProvider,signInWithPopup}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import{getFirestore,collection,doc,query,orderBy,where,onSnapshot,addDoc,getDocs,getDoc,deleteDoc,updateDoc,setDoc,serverTimestamp,Timestamp}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import{getFirestore,collection,doc,query,orderBy,where,onSnapshot,addDoc,getDocs,getDoc,deleteDoc,updateDoc,setDoc,serverTimestamp,Timestamp,limit}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // 🔧 FIREBASE CONFIG
 const firebaseConfig={
@@ -1753,6 +1754,72 @@ function chRenderTab(v,el){
   chCargar(v).then(dibujar);
   return true;
 }
+// ── v1.10.5: ACTIVIDAD RECIENTE DE CHOFERES (resumen del dueño) ──
+// Junta lo último que cargaron los choferes (km, combustible, novedades, pendientes, reparaciones, insumos, revisión) para verlo de un vistazo.
+// «Ocultar» (✕) se guarda solo en este equipo (localStorage): no toca ningún dato de la base.
+let actividadChofer=[],actVerTodas=false,actSig="";
+const ACT_DIAS=14;
+function actOcultasKey(){return"rodix-act-ocultas-"+(currentUser?.uid||"x");}
+function actOcultas(){try{return new Set(JSON.parse(localStorage.getItem(actOcultasKey())||"[]"));}catch(e){return new Set();}}
+function actGuardarOcultas(set){try{localStorage.setItem(actOcultasKey(),JSON.stringify([...set].slice(-400)));}catch(e){}}
+function actCuando(f){
+  const min=Math.max(0,Math.round((Date.now()-f.getTime())/60000));
+  if(min<1)return"recién";if(min<60)return"hace "+min+" min";
+  const h=Math.floor(min/60);if(h<24)return"hace "+h+" h"+(f.toDateString()===new Date().toDateString()?"":" · ayer");
+  return f.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})+" "+f.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+}
+async function chActividadCargar(){
+  if(!currentUser||!esOwnerFlota()||!userDoc?.features?.flotaHabilitada)return;
+  try{
+    const us=await getDocs(query(collection(db,"usuarios"),where("flotaId","==",currentUser.uid),where("rolFlota","==","chofer")));
+    const emails=new Set(us.docs.map(d=>d.data().email).filter(Boolean));
+    if(!emails.size){if(actividadChofer.length){actividadChofer=[];actSig="";renderCurrentPage();}return;}
+    const desde=Date.now()-ACT_DIAS*86400000,out=[];
+    const nombreAuto=v=>[v.brand,v.model].filter(Boolean).join(" ")||"Auto";
+    const quien=e=>sanitizeHTML(String(e||"").split("@")[0]);
+    const add=(v,k,ic,txt,f,tab,por)=>{if(f&&f.getTime()>=desde)out.push({k,vid:v.id,auto:nombreAuto(v),ic,txt,f,tab,quien:quien(por)});};
+    await Promise.all(vehicles.map(async v=>{
+      /* reparaciones, insumos y revisión: ya vienen con el auto */
+      (v.services||[]).filter(x=>x.origen==="chofer").forEach(x=>add(v,"svc/"+x.id,"🔧","Reparación: "+sanitizeHTML(x.type||"")+(x.cost>0?" · "+fmtARS(x.cost):""),chFecha(x.createdAt)||chFecha(x.performedAt),"services",x.cargadoPor));
+      (v.insumos||[]).filter(x=>x.ultimoCambioPor&&emails.has(x.ultimoCambioPor)).forEach(x=>{const f=chFecha(x.ultimoCambioFecha);add(v,"ins/"+x.id+"/"+(f?f.getTime():0),"🩹","Insumo «"+sanitizeHTML(x.nombre||"")+"»: "+(x.presente===false?"falta":"repuesto"),f,"insumos",x.ultimoCambioPor);});
+      const rv=v.revisionHoy;if(rv&&emails.has(rv.hechoPor)){const f=chFecha(rv.timestamp);add(v,"rev/"+v.id+"/"+(rv.fecha||""),"✅","Confirmó la revisión de insumos"+(rv.completa===false?" (con faltantes)":""),f,"insumos",rv.hechoPor);}
+      /* lo que carga el chofer asignado a este auto */
+      await Promise.all(CH_COL.map(async c=>{
+        try{
+          const sn=await getDocs(query(collection(db,"vehicles",v.id,c),orderBy("createdAt","desc"),limit(15)));
+          sn.docs.forEach(d=>{const x=d.data(),f=chFecha(x.createdAt);
+            const t=c==="kmLog"?"Cargó "+fmtNum(x.km)+" km":c==="combustible"?"Cargó combustible: "+sanitizeHTML(String(x.litros))+" L · "+fmtARS(x.monto||0):c==="novedades"?"Novedad: "+sanitizeHTML(String(x.texto||"").slice(0,70)):"Pendiente"+(x.urgencia==="urgente"?" (urgente)":"")+": "+sanitizeHTML(String(x.texto||"").slice(0,70));
+            add(v,c+"/"+d.id,c==="kmLog"?"📍":c==="combustible"?"⛽":c==="novedades"?"📝":"🛠️",t,f,"chofer",x.por);});
+        }catch(e){logError("catch",e);}
+      }));
+    }));
+    out.sort((a,b)=>b.f-a.f);
+    const sig=out.map(x=>x.k).join("|");
+    actividadChofer=out;
+    if(sig!==actSig){actSig=sig;if(currentPage==="dashboard")renderCurrentPage();}
+  }catch(e){logError("catch",e);}
+}
+function chActividadHTML(){
+  if(!esOwnerFlota()||!userDoc?.features?.flotaHabilitada)return"";
+  const ocultas=actOcultas(),lista=actividadChofer.filter(x=>!ocultas.has(x.k));
+  if(!lista.length)return"";
+  const ver=actVerTodas?lista.slice(0,30):lista.slice(0,6);
+  return`<div class="card fade" id="act-chofer" style="padding:16px 18px;margin-bottom:20px">
+    <div class="sec-header" style="margin-bottom:6px"><span class="sec-title">🕒 Actividad reciente de choferes</span><button class="btn-sm" id="act-ocultar-todas">Ocultar todas</button></div>
+    ${ver.map(x=>`<div class="act-row" data-vid="${x.vid}" data-tab="${x.tab}" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);cursor:pointer">
+      <span style="font-size:20px">${x.ic}</span>
+      <div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;overflow-wrap:anywhere">${x.txt}</div>
+        <div style="font-size:12px;color:var(--muted)">${sanitizeHTML(x.auto)} · ${x.quien} · ${actCuando(x.f)}</div></div>
+      <button class="btn-sm act-x" data-act-k="${sanitizeHTML(x.k)}" aria-label="Ocultar" style="padding:6px 10px">✕</button></div>`).join("")}
+    ${lista.length>6?`<button class="btn-sm" id="act-ver-mas" style="margin-top:8px">${actVerTodas?"Ver menos":"Ver "+(Math.min(lista.length,30)-6)+" más"}</button>`:""}
+  </div>`;
+}
+function chActividadCablear(el){
+  el.querySelector("#act-ver-mas")?.addEventListener("click",()=>{actVerTodas=!actVerTodas;renderCurrentPage();});
+  el.querySelector("#act-ocultar-todas")?.addEventListener("click",()=>{const s=actOcultas();actividadChofer.forEach(x=>s.add(x.k));actGuardarOcultas(s);renderCurrentPage();});
+  el.querySelectorAll(".act-x").forEach(b=>b.addEventListener("click",e=>{e.stopPropagation();const s=actOcultas();s.add(b.dataset.actK);actGuardarOcultas(s);renderCurrentPage();}));
+  el.querySelectorAll(".act-row[data-vid]").forEach(row=>row.addEventListener("click",()=>{detailTab=row.dataset.tab||"chofer";navigateTo("vehicle-detail",row.dataset.vid);}));
+}
 // ══════════ FIN v1.10 CHOFER ASIGNADO ══════════
 
 // ── MENÚ DEL AVATAR (visible siempre, incluido mobile) ─────
@@ -1894,7 +1961,7 @@ function startListening(){
       }
       return{...v,docs:docsData,services:svcData,insumos:insumosData,revisionHoy:ultimaRevision,status:calcVehicleStatus(docsData)};
     }));
-    vehicles=vList;loading=false;renderCurrentPage();updateAlertBadge();chRefrescarOwner();
+    vehicles=vList;loading=false;renderCurrentPage();updateAlertBadge();chRefrescarOwner();chActividadCargar();
   },err=>{
     console.error("Error cargando vehículos:",err);
     loading=false;
@@ -1930,7 +1997,7 @@ async function refrescarSilencioso(){
       }
       return{...v,docs:docsData,services:svcData,insumos:insumosData,revisionHoy:ultimaRevision,status:calcVehicleStatus(docsData)};
     }));
-    vehicles=vList;renderCurrentPage();updateAlertBadge();chRefrescarOwner();
+    vehicles=vList;renderCurrentPage();updateAlertBadge();chRefrescarOwner();chActividadCargar();
   }catch(e){console.error("Error en refresco silencioso:",e);}
 }
 
@@ -2000,6 +2067,7 @@ function renderDashboard(){
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">⚠️</span><span class="kpi-badge warn">Atención</span></div><div class="kpi-value" style="color:var(--warn)">${vehicles.filter(v=>v.status==="warn").length}</div><div class="kpi-label">Próximos a vencer</div></div>
       <div class="kpi-card"><div class="kpi-top"><span class="kpi-icon">🚨</span><span class="kpi-badge bad">Crítico</span></div><div class="kpi-value" style="color:var(--danger)">${vehicles.filter(v=>v.status==="bad").length}</div><div class="kpi-label">Requieren acción</div></div>
     </div>
+    ${chActividadHTML()}
     ${vehicles.length===0?`<div class="empty"><div class="empty-icon">🚗</div><div class="empty-msg">No hay vehículos cargados</div><div class="empty-sub">Agregá tu primer vehículo desde Vehículos</div>${esOwnerFlota()?`<button class="btn-sm" id="btn-unirse-codigo" style="margin-top:14px">🔑 Soy chofer: tengo un código de invitación</button>`:""}</div>`:`
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px" class="dash-two-col fade">
       <div>
@@ -2020,6 +2088,7 @@ function renderDashboard(){
   el.querySelector("#dash-ver-flota")?.addEventListener("click",()=>navigateTo("vehicles"));
   el.querySelector("#dash-ver-alertas")?.addEventListener("click",()=>navigateTo("alerts"));
   el.querySelector("#kpi-equipo")?.addEventListener("click",()=>openEquipoLista());
+  chActividadCablear(el);
   el.querySelectorAll(".vehicle-card[data-vid]").forEach(card=>{card.addEventListener("click",()=>navigateTo("vehicle-detail",card.dataset.vid));});
   el.querySelectorAll(".alert-row[data-vid]").forEach(row=>{row.addEventListener("click",()=>navigateTo("vehicle-detail",row.dataset.vid));});
 }
