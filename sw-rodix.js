@@ -1,7 +1,7 @@
 // sw-rodix.js — Service Worker Rodix v2.0
 // P3 ROBUSTEZ: shell offline + clone fix
 
-const CACHE_NAME = 'rodix-v2.11';
+const CACHE_NAME = 'rodix-v2.12'; // 27/12/2026: diseño base RavenTechs
 const SHELL = [
   '/',
   '/index.html',

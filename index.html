@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  RODIX — v1.10.5
+  RODIX — v1.10.6
+  v1.10.6 (27/12/2026): DISEÑO BASE RAVENTECHS en verde. Tipografía Archivo + Atkinson, botones tipo tecla, tarjetas planas, sello «Hecho por RavenTechs»; el modo claro/oscuro sigue al teléfono hasta que se elige a mano. Solo aspecto: no toca datos, reglas ni Firebase.
   v1.10.5 (21/12/2026): en el resumen del dueño, tarjeta «🕒 Actividad reciente de choferes»: últimas cargas (km, combustible, novedades, pendientes, reparaciones, insumos y revisión) con quién, auto y cuándo; ✕ para ocultar cada una y «Ocultar todas» (solo en este equipo). Solo lee datos; no cambia las reglas.
   v1.10.4 (18/12/2026): en «Choferes con acceso» cada invitación pendiente tiene una ✕ para cancelarla (con confirmación) y un botón «Limpiar vencidas». Requiere reglas v1.10.4 (solo suman permiso de borrar invitaciones y códigos propios).
   v1.10.3 (18/12/2026): el cuadro «Choferes con acceso» muestra solo choferes (sin contar al dueño) y abre la lista completa: choferes de auto y generales, más invitaciones pendientes con auto, vencimiento y botón para reenviar. Sin cambios en reglas.
@@ -36,14 +37,14 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Rodix — Gestión de flota</title>
-<meta name="theme-color" content="#2980B9">
+<meta name="theme-color" content="#EEF1F5">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Rodix">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-512-apple-180.png">
 <meta name="description" content="Gestión de vehículos, servicios y documentación para flotas y particulares.">
-<meta name="theme-color" content="#0f1e3d">
+<meta name="theme-color" content="#EEF1F5">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -598,6 +599,86 @@ var __rtPWA = (function() {
 </script>
 <script>/* Carteles al mostrar la app: «Prueba gratis» se oculta SOLO en la pantalla dividida (?muestra=1); «Modo demo» se oculta también al entrar desde vendedores (?vend=1, queda para la pestaña) */
 (function(){try{var q=new URLSearchParams(location.search),m=q.get('muestra')==='1';if(q.get('vend')==='1')sessionStorage.setItem('rt_vend','1');var v=m||sessionStorage.getItem('rt_vend')==='1',c='';if(m)c+='.demo-countdown{display:none!important}';if(!c)return;var s=document.createElement('style');s.textContent=c;document.head.appendChild(s);}catch(e){}})();</script>
+<!-- ══ DISEÑO BASE RAVENTECHS (27/12/2026) · solo aspecto, va al final para ganarle al pulido anterior ══ -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,600;112,700;112,800&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script>
+/* Tema: sigue al teléfono hasta que la persona elige a mano con el botón de tema. Solo guarda la preferencia de tema. */
+(function(){
+  var K='rodix-theme',F='rt-tema-a-mano',mq=window.matchMedia?matchMedia('(prefers-color-scheme: dark)'):null;
+  function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}}
+  function meta(t){var c=t==='dark'?'#12161D':'#EEF1F5',m=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<m.length;i++)m[i].setAttribute('content',c);}
+  function rotulos(t){var x=t==='dark'?'🌞 Modo claro':'🌙 Modo oscuro';['btn-theme-sidebar','btn-theme-mob'].forEach(function(id){var b=document.getElementById(id);if(b)b.textContent=x;});}
+  var f=ls(F);
+  if(!f){f=(ls(K)==='dark')?'mano':'auto';ls(F,f);}
+  if(f==='auto'&&mq)ls(K,mq.matches?'dark':'light');
+  var t=ls(K)||'light';document.documentElement.setAttribute('data-theme',t);meta(t);
+  document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('#btn-theme-sidebar,#btn-theme-mob');if(!b)return;ls(F,'mano');setTimeout(function(){meta(document.documentElement.getAttribute('data-theme')||'light');},0);},true);
+  function cambio(){if(ls(F)!=='auto')return;var t=mq.matches?'dark':'light';ls(K,t);document.documentElement.setAttribute('data-theme',t);meta(t);rotulos(t);}
+  if(mq){if(mq.addEventListener)mq.addEventListener('change',cambio);else if(mq.addListener)mq.addListener(cambio);}
+})();
+</script>
+<style id="raventechs-base">
+@font-face{font-family:"RT Cifras";src:url("fuentes/rt-cifras.woff2") format("woff2");font-display:swap;unicode-range:U+0030-0039,U+002C,U+002E,U+0024,U+0025}
+:root{
+  --acc:#1E8550;--on-acc:#FFFFFF;
+  --bg:#EEF1F5;--surface:#FFFFFF;--surface2:#E3E8EF;--border:#C9D1DD;--text:#141A23;--muted:#566173;
+  --blue:var(--acc);--blue-dark:color-mix(in srgb,var(--acc) 75%,#000);
+  --shadow:none;--shadow-md:0 8px 28px rgba(20,26,35,.14);
+  --header-bg:#141A23;--sidebar-bg:#141A23;--radius:14px;--radius-sm:10px;
+  --font:"Atkinson Hyperlegible",system-ui,sans-serif;
+  --rt-titulo:"Archivo","Atkinson Hyperlegible",system-ui,sans-serif;
+  --rt-cifras:"RT Cifras","Archivo",system-ui,sans-serif;
+}
+html[data-theme="dark"]{
+  --acc:#41C483;--on-acc:#052516;
+  --bg:#12161D;--surface:#1B212B;--surface2:#252C38;--border:#333C4A;--text:#EDF0F5;--muted:#9AA3B2;
+  --shadow:none;--shadow-md:0 8px 28px rgba(0,0,0,.45);
+  --header-bg:#0C0F14;--sidebar-bg:#0C0F14;
+}
+html,body{background-image:none!important;background-color:var(--bg)!important}
+body,input,button,select,textarea{font-family:var(--font)!important}
+h1,h2,h3,.logo-text,.app-title,.login-title,.topbar-title,.sec-title,.modal-title,.detail-make,.detail-model,.login-brand-name,.sidebar-brand-name,.admin-header-title,.alert-title,.vc-brand{font-family:var(--rt-titulo)!important;font-stretch:112%;letter-spacing:-.01em}
+.kpi-value,.vc-stat-val,.summary-stat-val,.alert-days-num,.doc-days,#totalDisplay,[id*="total"]{font-family:var(--rt-cifras)!important;font-stretch:112%;font-variant-numeric:tabular-nums}
+.login-title,.login-brand-name{color:var(--text)!important}
+.login-brand-name span,.sidebar-brand-name span{color:var(--acc)!important}
+.brand-wheel{background:repeating-conic-gradient(var(--acc) 0deg 14deg,#1a1a1a 14deg 36deg)!important}
+.brand-wheel::after{border-color:var(--acc)!important}
+#loading-screen{background:#12161D!important}
+#loading-screen span{color:#41C483!important}
+/* Entrada */
+#login-screen{background:var(--bg)!important}
+.login-card{position:relative;border:1px solid var(--border);border-radius:16px!important;box-shadow:0 10px 32px rgba(20,26,35,.10)!important}
+.login-brand-icon{background:#141A23!important}
+html[data-theme="dark"] .login-brand-icon{border:1px solid var(--border)}
+.login-toggle span{color:var(--acc)!important}
+.login-card::after{content:"Hecho por RavenTechs";display:block;margin:20px auto 0;padding-left:22px;width:max-content;font:600 13px/18px var(--rt-titulo);font-stretch:112%;color:var(--muted);background:no-repeat left center/18px 18px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath fill='%23768194' d='M6 30 L18 14 Q24 7 32 10 L44 14 L33 18 Q36 26 30 33 L22 41 L20 33 L10 36 Z'/%3E%3C/svg%3E")}
+/* Teclas */
+.btn-primary:not(#btn-google),.btn-save,.btn-sm.accent{background:var(--acc)!important;color:var(--on-acc)!important;border:1.5px solid color-mix(in srgb,var(--acc) 72%,#000)!important;box-shadow:0 3px 0 color-mix(in srgb,var(--acc) 55%,#000)!important;border-radius:12px!important;font-weight:700!important;transition:transform .08s,box-shadow .08s!important}
+.btn-primary:not(#btn-google):hover,.btn-save:hover,.btn-sm.accent:hover{background:color-mix(in srgb,var(--acc) 90%,#000)!important}
+.btn-primary:not(#btn-google):active,.btn-save:active,.btn-sm.accent:active{transform:translateY(2px)!important;box-shadow:0 1px 0 color-mix(in srgb,var(--acc) 55%,#000)!important}
+#btn-google{border-radius:12px!important}
+#btn-google:active{transform:translateY(2px)!important}
+.btn-sm:not(.accent):not(.gold),.btn-cancel,.icon-btn{background:var(--surface)!important;border:1px solid var(--border)!important;color:var(--text)!important;box-shadow:0 3px 0 var(--border)!important;transition:transform .08s,box-shadow .08s!important}
+.btn-sm:not(.accent):not(.gold):active,.btn-cancel:active,.icon-btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--border)!important}
+.btn-sm.gold{box-shadow:0 3px 0 var(--gold2)!important;border:1.5px solid var(--gold2)!important}
+.btn-sm.gold:active{transform:translateY(2px);box-shadow:0 1px 0 var(--gold2)!important}
+/* Navegación */
+.nav-item.active{background:color-mix(in srgb,#41C483 16%,transparent)!important;color:#41C483!important}
+.mob-nav-item.active{color:#41C483!important}
+.mob-nav{border-top:1px solid rgba(255,255,255,.08)!important}
+.sidebar-brand-icon,.avatar{background:#41C483!important;color:#052516!important}
+.tab.active{color:var(--acc)!important;border-bottom-color:var(--acc)!important}
+.field input:focus,.field select:focus{border-color:var(--acc)!important}
+.topbar{background:var(--surface)!important;box-shadow:none!important}
+/* Tarjetas planas */
+.kpi-card,.vehicle-card,.doc-card,.alert-row,.summary-bar,.modal{box-shadow:none!important;border-radius:14px}
+.kpi-card,.vehicle-card,.doc-card,.alert-row,.summary-bar{border:1px solid var(--border)}
+.vehicle-card:hover{border-color:var(--acc)}
+.modal{border-radius:18px 18px 0 0}
+:focus-visible{outline:2.5px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
+</style>
 </head>
 <body>
 <div id="offlineBanner" style="display:none;background:#7c3200;color:#ffd9b3;font-size:0.8rem;font-weight:600;text-align:center;padding:6px 12px;">Sin conexion - registros guardados localmente</div>
